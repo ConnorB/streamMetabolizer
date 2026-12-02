@@ -1057,7 +1057,12 @@ runstan_bayes <- function(
       `50%` = function(x) quantile(x, probs = 0.50),
       `75%` = function(x) quantile(x, probs = 0.75),
       `97.5%` = function(x) quantile(x, probs = 0.975),
-      .cores = n_cores
+      # Can't fork R session in RStudio/Positron, so only use 1 core
+      .cores = if (any(Sys.getenv(c("POSITRON", "RSTUDIO")) == "1")) {
+        1L
+      } else {
+        n_cores
+      }
     )
     names(stan_sum)[names(stan_sum) == "rhat"] <- "Rhat"
     stan_sum <- stan_sum[, c(
