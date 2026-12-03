@@ -23,6 +23,7 @@
 ^pkgdown$
 ^vignettes/\.quarto$
 ^[.]?air[.]toml$
+^jarl[.]toml$
 ^\.vscode$
 ^skills-lock\.json$
 # Ignore pre-commit config

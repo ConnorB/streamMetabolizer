@@ -1,0 +1,12 @@
+[lint]
+extend-select = ["DPLYR", "TESTTHAT"]
+default-exclude = true
+exclude = ["docs/", "_site/", ".quarto/", "tmp/", ".claude/", "*.gpkg", "**/*.gpkg"]
+check-roxygen = true
+fix-roxygen = false
+
+[lint.assignment]
+operator = "<-"
+
+[lint.quotes]
+quote = "double"
