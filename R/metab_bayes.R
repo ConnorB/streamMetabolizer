@@ -891,6 +891,8 @@ prepdata_bayes <- function(
 #'   [cmdstanr::install_cmdstan()].
 #' @param verbose Logical. give status messages?
 #' @param ... Ignored arguments.
+#' @returns A list of parameter summaries, run logs, and compilation time.
+#'   It includes the fitted Stan object when requested.
 #' @details Compiled Stan models are cached by interface/compiler version,
 #'   platform, and model content in the user cache directory. Set the
 #'   `streamMetabolizer.rstan_cache_dir` or
@@ -985,25 +987,30 @@ runstan_bayes <- function(
         )
       )
     }
+    # cmdstanr prints compile notes and its sampler diagnostic summary with
+    # message() whatever `quiet` and `show_messages` say
+    quietly <- if (verbose) identity else suppressMessages
     cache_dir <- cmdstan_cache_dir(model_path, cmdstan_version)
     compile_time <- system.time({
-      stan_mobj <- cmdstanr::cmdstan_model(
+      stan_mobj <- quietly(cmdstanr::cmdstan_model(
         model_path,
         quiet = !verbose,
         dir = cache_dir
-      )
+      ))
     })
     consolelog <- capture.output(
       {
-        runstan_out <- stan_mobj$sample(
+        runstan_out <- quietly(stan_mobj$sample(
           data = data_list,
           chains = n_chains,
           parallel_chains = min(n_chains, n_cores),
           iter_warmup = burnin_steps,
           iter_sampling = saved_steps,
           thin = thin_steps,
-          refresh = if (verbose) 100 else 0
-        )
+          refresh = if (verbose) 100 else 0,
+          show_messages = verbose,
+          show_exceptions = verbose
+        ))
       },
       type = "output",
       split = verbose
@@ -1026,6 +1033,7 @@ runstan_bayes <- function(
       }
       .cli_abort(failure_message)
     }
+    warn_sampler_diagnostics(runstan_out$diagnostic_summary(quiet = TRUE))
   }
 
   # format output (but first detect and handle a failed model run)
@@ -1141,6 +1149,11 @@ runstan_bayes <- function(
   return(stan_out)
 }
 
+#' Compile a Stan program with RStan
+#'
+#' @param ... Arguments passed to `rstan::stan_model()`.
+#' @returns The compiled RStan `stanmodel` object.
+#' @keywords internal
 rstan_stan_model <- function(...) {
   rstan::stan_model(...)
 }
@@ -1241,14 +1254,45 @@ rstan_cache_file <- function(model_path) {
   file.path(cache_dir, paste0(model_hash, '.rds'))
 }
 
-# Return a stable cache-key component even when an optional toolchain package
-# is unavailable. The subsequent RStan compilation will provide the actionable
-# dependency error, while cache-path creation remains safe.
+#' Get a package version for a Stan cache key
+#'
+#' @param package Package name.
+#' @returns The version as a string, or `"not-installed"` if the lookup fails.
+#' @keywords internal
 package_version_for_cache <- function(package) {
   tryCatch(
     as.character(utils::packageVersion(package)),
     error = function(e) 'not-installed'
   )
+}
+
+#' Report CmdStan sampler diagnostics as warnings
+#'
+#' Turns low E-BFMI, divergent transitions, and maximum tree depth hits into R
+#' warnings, which `bayes_allply()` records in the fit instead of printing.
+#'
+#' @param diagnostics A list of per-chain sampler diagnostics with elements
+#'   `ebfmi`, `num_divergent`, and `num_max_treedepth`, as returned by the
+#'   `$diagnostic_summary()` method of a [cmdstanr::CmdStanMCMC] object.
+#' @returns `diagnostics`, invisibly. Called for its warnings.
+#' @keywords internal
+warn_sampler_diagnostics <- function(diagnostics) {
+  low_ebfmi <- sum(diagnostics$ebfmi < 0.3, na.rm = TRUE)
+  n_chains <- length(diagnostics$ebfmi)
+  n_divergent <- sum(diagnostics$num_divergent)
+  n_max_treedepth <- sum(diagnostics$num_max_treedepth)
+  if (low_ebfmi > 0) {
+    .cli_warn("{low_ebfmi} of {n_chains} chain{?s} had an E-BFMI below 0.3.")
+  }
+  if (n_divergent > 0) {
+    .cli_warn("{n_divergent} divergent transition{?s} after warmup.")
+  }
+  if (n_max_treedepth > 0) {
+    .cli_warn(
+      "{n_max_treedepth} transition{?s} hit the maximum tree depth."
+    )
+  }
+  invisible(diagnostics)
 }
 
 #' Locate the persistent compilation cache for a CmdStan model
@@ -1276,6 +1320,11 @@ cmdstan_cache_dir <- function(
   stan_cache_directory('cmdstan', cache_key)
 }
 
+#' Hash the contents of a Stan program
+#'
+#' @param model_path Path to an existing Stan file.
+#' @returns The SHA-256 hash of the file contents as a string.
+#' @keywords internal
 stan_model_hash <- function(model_path) {
   if (
     !is.character(model_path) ||
@@ -1295,6 +1344,16 @@ stan_model_hash <- function(model_path) {
   model_hash
 }
 
+#' Locate or create a writable Stan cache directory
+#'
+#' An engine-specific cache option sets the root directory. If the default
+#' location is unavailable, the function tries the session temporary directory.
+#' An unwritable user-specified location raises an error.
+#'
+#' @param engine Cache name for the Stan interface (`"rstan"` or `"cmdstan"`).
+#' @param cache_key Subdirectory name that identifies the compilation inputs.
+#' @returns The path to the writable cache directory.
+#' @keywords internal
 stan_cache_directory <- function(engine, cache_key) {
   cache_root <- getOption(paste0('streamMetabolizer.', engine, '_cache_dir'))
   use_default_cache <- is.null(cache_root)
@@ -1323,6 +1382,13 @@ stan_cache_directory <- function(engine, cache_key) {
   cache_dir
 }
 
+#' Test write access to a cache directory
+#'
+#' @param cache_dir Directory path. The function attempts to create missing
+#'   directories along the path.
+#' @returns `TRUE` if the directory exists and permits writes, otherwise
+#'   `FALSE`.
+#' @keywords internal
 cache_dir_is_writable <- function(cache_dir) {
   if (!dir.exists(cache_dir)) {
     suppressWarnings(dir.create(cache_dir, recursive = TRUE))
@@ -1338,6 +1404,10 @@ cache_dir_is_writable <- function(cache_dir) {
 #' @param mcmc_mat Matrix as extracted from Stan.
 #' @param names_params Character vector of the names of the parameters.
 #' @param names_stats Character vector of the names of the statistics.
+#' @inheritParams runstan_bayes
+#' @param runmcmc_out Fitted object from the selected Stan interface.
+#' @returns A one-row data frame with one column per parameter and statistic.
+#'   When requested, the `mcmcfit` list column holds the fit.
 #' @import dplyr
 #' @keywords internal
 format_mcmc_mat_split <- function(
@@ -1369,6 +1439,11 @@ format_mcmc_mat_split <- function(
 #' one per unique number of nodes sharing a variable name
 #'
 #' @param mcmc_mat Matrix as extracted from Stan.
+#' @inheritParams runstan_bayes
+#' @param data_list_d,data_list_n Unused dimensions from the Stan input data.
+#' @param runmcmc_out Fitted object from the selected Stan interface.
+#' @returns A named list of summary tables grouped by parameter dimensions.
+#'   When requested, the `mcmcfit` element holds the fit.
 #' @import dplyr
 #' @keywords internal
 format_mcmc_mat_nosplit <- function(

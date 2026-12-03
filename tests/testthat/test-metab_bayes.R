@@ -23,6 +23,19 @@ test_that("AR process-error models prepare normalized light fractions", {
   expect_equal(stan_data$err_proc_acor_light_alpha_sigma, 5)
 })
 
+test_that("CmdStan sampler diagnostics become warnings", {
+  expect_no_warning(warn_sampler_diagnostics(list(
+    ebfmi = c(0.8, 0.9),
+    num_divergent = c(0, 0),
+    num_max_treedepth = c(0, 0)
+  )))
+  expect_snapshot(warn_sampler_diagnostics(list(
+    ebfmi = c(0.2, 0.25, 0.8, NA),
+    num_divergent = c(1, 0, 0, 0),
+    num_max_treedepth = c(0, 3, 2, 0)
+  )))
+})
+
 test_that("generated AR process-error Stan models use one-step residuals", {
   constant_model <- readLines(mm_locate_filename(
     'b_np_pc_tr_plrcko.stan'

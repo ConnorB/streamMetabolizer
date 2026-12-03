@@ -18,6 +18,16 @@ format_mcmc_mat_split(
 \item{names_params}{Character vector of the names of the parameters.}
 
 \item{names_stats}{Character vector of the names of the statistics.}
+
+\item{keep_mcmc}{Logical. If TRUE, the Stan output object will be saved. Be
+careful; these can be big, and a run with many models might overwhelm R's
+memory.}
+
+\item{runmcmc_out}{Fitted object from the selected Stan interface.}
+}
+\value{
+A one-row data frame with one column per parameter and statistic.
+When requested, the \code{mcmcfit} list column holds the fit.
 }
 \description{
 For split_dates models. Formats output into a one-row data.frame for

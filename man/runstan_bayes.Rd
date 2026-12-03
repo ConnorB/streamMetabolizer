@@ -58,6 +58,10 @@ package and a configured CmdStan installation; see
 
 \item{...}{Ignored arguments.}
 }
+\value{
+A list of parameter summaries, run logs, and compilation time.
+It includes the fitted Stan object when requested.
+}
 \description{
 Run Stan on a formatted data ply
 }

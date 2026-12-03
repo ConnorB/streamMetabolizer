@@ -1,5 +1,7 @@
 # streamMetabolizer 0.12.1.9000
 
+* Bayesian models run with `stan_engine = "cmdstanr"` and `verbose = FALSE` no longer print CmdStan's compile notes, Metropolis rejection messages, or sampler diagnostic summary. Low E-BFMI, divergent transitions, and maximum tree depth hits are recorded as fit warnings instead, so `get_fit()` still reports them.
+
 * Messages, errors, and warnings now use structured cli formatting to make diagnostics clearer and more actionable.
 
 * `calc_DO_at_sat()` now has its own deprecated wrapper and help topic, so `calc_DO_sat()` is documented as current; `calc_DO_deficit()`, `calc_is_daytime()`, and `calc_sun_rise_set()` also use lifecycle deprecation warnings.

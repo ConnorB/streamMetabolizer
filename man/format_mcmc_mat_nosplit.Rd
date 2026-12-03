@@ -15,6 +15,21 @@ format_mcmc_mat_nosplit(
 }
 \arguments{
 \item{mcmc_mat}{Matrix as extracted from Stan.}
+
+\item{data_list_d, data_list_n}{Unused dimensions from the Stan input data.}
+
+\item{model_name}{The coded model name, as from mm_name, giving the model
+structure.}
+
+\item{keep_mcmc}{Logical. If TRUE, the Stan output object will be saved. Be
+careful; these can be big, and a run with many models might overwhelm R's
+memory.}
+
+\item{runmcmc_out}{Fitted object from the selected Stan interface.}
+}
+\value{
+A named list of summary tables grouped by parameter dimensions.
+When requested, the \code{mcmcfit} element holds the fit.
 }
 \description{
 For multi-day or unsplit models. Formats output into a list of data.frames,
