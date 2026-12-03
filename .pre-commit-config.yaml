@@ -12,6 +12,11 @@ repos:
     hooks:
       - id: air-format
 
+  - repo: https://github.com/etiennebacher/jarl-pre-commit
+    rev: 1.0.0
+    hooks:
+      - id: jarl-check
+
   - repo: https://github.com/lorenzwalthert/precommit
     rev: v0.4.3.9034
     hooks:

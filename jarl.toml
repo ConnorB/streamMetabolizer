@@ -1,6 +1,6 @@
 [lint]
 extend-select = ["DPLYR", "TESTTHAT"]
-ignore = ["internal_function", "unused_function", "expect_true_false"]
+ignore = ["undesirable_operator", "unused_function", "expect_true_false"]
 default-exclude = true
 exclude = [
     "docs/",
