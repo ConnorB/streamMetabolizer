@@ -38,7 +38,7 @@ test_that('RStan cache keys include model contents', {
   changed <- rstan_cache_file(stan_file)
 
   expect_equal(first, same)
-  expect_identical(identical(first, changed), FALSE)
+  expect_disjoint(first, changed)
   expect_identical(dir.exists(dirname(first)), TRUE)
 })
 

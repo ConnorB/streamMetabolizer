@@ -184,7 +184,7 @@ plot_DO_preds <- function(
         ggplot2::aes(x = solar.time, group = date)
       )
       # optional (only applies to sim models): 'pure' lines
-      if (any(!is.na(preds_ggplot$pure))) {
+      if (!all(is.na(preds_ggplot$pure))) {
         g <- g +
           ggplot2::geom_line(
             ggplot2::aes(y = pure, color = col.pure),

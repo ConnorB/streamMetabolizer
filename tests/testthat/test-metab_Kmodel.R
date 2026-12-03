@@ -149,7 +149,7 @@ test_that("try a complete PRK-K-PR workflow", {
     data = dat,
     data_daily = K600_mm2
   )
-  expect_equal(length(unique(get_params(mm3)$K600.daily)), 1)
+  expect_length(unique(get_params(mm3)$K600.daily), 1)
 
   # that should have reduced variance in the GPP & ER predictions
   expect_lt(sd(predict_metab(mm3)$GPP), sd(predict_metab(mm1)$GPP))

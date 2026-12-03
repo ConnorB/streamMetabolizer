@@ -164,7 +164,7 @@ test_that("calc_solar_insolation has consistent output with that of calc_sun_ris
         lat = lat
       )
       whichdaytime <- which(insol > 0.00001)
-      if (any(!is.na(whichdaytime))) {
+      if (!all(is.na(whichdaytime))) {
         sm_daytime <- app.solar.time +
           as.difftime(hours[range(whichdaytime)], units = "hours")
       } else {
@@ -177,7 +177,7 @@ test_that("calc_solar_insolation has consistent output with that of calc_sun_ris
         lat = lat
       )
       whichdaytime <- which(isday)
-      if (any(!is.na(whichdaytime))) {
+      if (!all(is.na(whichdaytime))) {
         id_daytime <- app.solar.time +
           as.difftime(hours[range(whichdaytime)], units = "hours")
       } else {

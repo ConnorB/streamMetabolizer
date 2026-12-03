@@ -263,7 +263,7 @@ mm_name <- function(
     ER_fun <- match.arg(ER_fun)
     deficit_src <- match.arg(deficit_src)
   } else {
-    if (any(!(given_args %in% c('type', 'engine', 'check_validity')))) {
+    if (!all(given_args %in% c('type', 'engine', 'check_validity'))) {
       .cli_abort(
         "For {.val Kmodel}, only {.arg type}, {.arg engine}, and {.arg check_validity} may be specified."
       )

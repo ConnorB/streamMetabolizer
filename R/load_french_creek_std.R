@@ -393,7 +393,7 @@ load_french_creek_std_mle <- function(
             (Kcor(temp[i - 1], K)) * ts * (osat(temp[i - 1], bp) - metab[i - 1])
         }
         plot(
-          seq(1:length(oxy)),
+          seq_along(oxy),
           metab,
           type = "l",
           xlab = "Time",
@@ -402,7 +402,7 @@ load_french_creek_std_mle <- function(
           cex.axis = 1.5,
           lwd = 2
         )
-        points(seq(1:length(oxy)), oxy)
+        points(seq_along(oxy), oxy)
       }
       onestationplot(
         GPP = ests$GPP[1],

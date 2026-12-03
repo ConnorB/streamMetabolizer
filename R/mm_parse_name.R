@@ -38,7 +38,7 @@ mm_parse_name <- function(model_name, expand = FALSE) {
 
   # parse the name
   parsed <- strsplit(basename(model_name), "_|\\.")
-  sapply(1:length(parsed), function(pnum) {
+  sapply(seq_along(parsed), function(pnum) {
     if (length(parsed[[pnum]]) <= 5) {
       .cli_abort(
         "Model name {.val {model_name[pnum]}} is missing one or more pieces."

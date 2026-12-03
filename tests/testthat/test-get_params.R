@@ -23,14 +23,14 @@ test_that('get_params options are honored (for MLE models): uncertainty', {
     c('GPP.daily.lower', 'ER.daily.lower', 'K600.daily.lower')
   )
   ps <- get_params(mm, uncertainty = 'none')
-  expect_equal(length(grep('lower$|upper$|sd$', names(ps), value = TRUE)), 0)
+  expect_length(grep('lower$|upper$|sd$', names(ps), value = TRUE), 0)
 })
 
 test_that('get_params options are honored (for MLE models): fixed', {
   # fixed
   ps <- get_params(mm2, fixed = 'none')
-  expect_equal(length(grep('\\.fixed$', names(ps), value = TRUE)), 0)
-  expect_equal(length(grep('\\*', ps)), 0)
+  expect_length(grep('\\.fixed$', names(ps), value = TRUE), 0)
+  expect_length(grep('\\*', ps), 0)
   ps <- get_params(mm2, fixed = 'columns')
   expect_equal(
     grep('\\.fixed$', names(ps), value = TRUE),
@@ -49,7 +49,7 @@ test_that('get_params options are honored (for MLE models): uncertainty+fixed', 
     c('GPP.daily.lower', 'ER.daily.lower', 'K600.daily.lower')
   )
   expect_equal(grep('\\.fixed$', names(ps), value = TRUE), character(0))
-  expect_equal(length(grep('\\*', ps)), 0)
+  expect_length(grep('\\*', ps), 0)
   ps <- get_params(mm, uncertainty = 'ci', fixed = 'columns')
   expect_equal(
     grep('\\.lower$', names(ps), value = TRUE),
@@ -101,12 +101,12 @@ test_that('get_params works for each model type, basic GPP & ER equations', {
   # metab_mle
   mm <- metab_mle(data = dat)
   ps <- get_params(mm, uncertainty = 'none', messages = FALSE)
-  expect_equal(names(ps), c('date', 'GPP.daily', 'ER.daily', 'K600.daily'))
+  expect_named(ps, c('date', 'GPP.daily', 'ER.daily', 'K600.daily'))
 
   # metab_night
   mm <- metab_night(data = dat)
   ps <- get_params(mm, uncertainty = 'none', messages = FALSE)
-  expect_equal(names(ps), c('date', 'ER.daily', 'K600.daily'))
+  expect_named(ps, c('date', 'ER.daily', 'K600.daily'))
 
   # metab_bayes
   mm <- metab_bayes(
@@ -123,7 +123,7 @@ test_that('get_params works for each model type, basic GPP & ER equations', {
   pn <- get_param_names(mm)
   expect_equal(pn$required, c('GPP.daily', 'ER.daily', 'K600.daily'))
   ps <- get_params(mm, uncertainty = 'none', messages = FALSE)
-  expect_equal(names(ps), c('date', 'GPP.daily', 'ER.daily', 'K600.daily'))
+  expect_named(ps, c('date', 'GPP.daily', 'ER.daily', 'K600.daily'))
 
   # metab_sim
   dat_daily <- data.frame(
@@ -138,8 +138,8 @@ test_that('get_params works for each model type, basic GPP & ER equations', {
     data_daily = dat_daily
   )
   ps <- get_params(mm)
-  expect_equal(
-    names(ps),
+  expect_named(
+    ps,
     c(
       'date',
       'K600.daily',

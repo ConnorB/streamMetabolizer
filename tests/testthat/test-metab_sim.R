@@ -88,13 +88,13 @@ test_that("metab_sim predictions (predict_metab, predict_DO) make sense", {
   # plot_DO_preds(predict_DO(mm))
 
   # predict_DO - DO.obs & DO.mod should be different each time unless seed is set. DO.pure should always be the same
-  expect_identical(
-    isTRUE(all.equal(predict_DO(mm)$DO.obs, predict_DO(mm)$DO.obs)),
-    FALSE
+  expect_type(
+    all.equal(predict_DO(mm)$DO.obs, predict_DO(mm)$DO.obs),
+    "character"
   )
-  expect_identical(
-    isTRUE(all.equal(predict_DO(mm)$DO.mod, predict_DO(mm)$DO.mod)),
-    FALSE
+  expect_type(
+    all.equal(predict_DO(mm)$DO.mod, predict_DO(mm)$DO.mod),
+    "character"
   )
   expect_equal(predict_DO(mm)$DO.pure, predict_DO(mm)$DO.pure)
   mm <- metab_sim(

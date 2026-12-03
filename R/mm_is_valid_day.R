@@ -164,7 +164,7 @@ mm_is_valid_day <- function(
   # Require complete data in all columns
   if ('complete_data' %in% day_tests) {
     for (col in names(data_ply)) {
-      if (any(is.na(data_ply[[col]]))) {
+      if (anyNA(data_ply[[col]])) {
         stop_strs <- c(stop_strs, paste0("NAs in ", col))
       }
     }
@@ -172,7 +172,7 @@ mm_is_valid_day <- function(
 
   # Require discharge (if present) to be positive at all times
   if ('pos_discharge' %in% day_tests) {
-    if ('discharge' %in% names(data_ply) && any(!is.na(data_ply$discharge))) {
+    if ('discharge' %in% names(data_ply) && !all(is.na(data_ply$discharge))) {
       if (any(data_ply$discharge[which(!is.na(data_ply$discharge))] <= 0)) {
         stop_strs <- c(stop_strs, "discharge <= 0")
       }

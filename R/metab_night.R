@@ -195,7 +195,7 @@ nightreg_1ply <- function(
         # calculate dDO/dt
         dDO <- diff(night_dat$DO.obs.smooth)
         dt <- as.numeric(diff(night_dat$solar.time), units = 'days')
-        night_dat$dDO.dt <- (dDO / dt)[c(NA, 1:length(dDO))]
+        night_dat$dDO.dt <- (dDO / dt)[c(NA, seq_along(dDO))]
 
         # calculate saturation deficit
         night_dat$DO.sat.def <- night_dat$DO.sat - night_dat$DO.obs.smooth

@@ -6,7 +6,7 @@ test_that("mm_model_by_ply creates intuitive ply_dates from day_start and day_en
     day_start = 4,
     day_end = 28
   )$date
-  expect_equal(length(known_dates), 10) # 9/18 to 9/27
+  expect_length(known_dates, 10) # 9/18 to 9/27
 
   # still return those 10 dates for non-conventional date ranges
   dat <- data_metab('10', res = '30', day_start = -12, day_end = 35.5)

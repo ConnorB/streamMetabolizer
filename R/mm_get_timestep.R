@@ -50,7 +50,7 @@ mm_get_timestep <- function(
   timestep <- switch(
     match.arg(format),
     mean = {
-      if (require_unique == TRUE) {
+      if (require_unique) {
         mm_get_timestep(
           datetimes,
           format = 'unique',
@@ -78,7 +78,7 @@ mm_get_timestep <- function(
         }
       }
       sufficiently_unique <- sufficiently_unique[seq_len(n_sufficient)]
-      if (require_unique == TRUE && length(sufficiently_unique) != 1) {
+      if (require_unique && length(sufficiently_unique) != 1) {
         .cli_abort(
           "Found {length(sufficiently_unique)} unique timesteps; expected exactly one."
         )

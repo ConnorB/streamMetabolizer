@@ -78,7 +78,7 @@ plot_distribs <- function(
   hpspecs <- if (length(parname) != 1) {
     c()
   } else {
-    which(grepl(paste0("^", parname, "_"), names(sp)))
+    grep(paste0("^", parname, "_"), names(sp))
   }
   knownpars <- eval(formals(plot_distribs)$parname)
   if (length(hpspecs) == 0 || !parname %in% knownpars) {
@@ -420,7 +420,7 @@ select_rstan_draws <- function(extracted_draws, parname, index = TRUE) {
   selected <- if (isTRUE(index)) available else available[index]
   if (
     length(selected) == 0 ||
-      any(is.na(selected)) ||
+      anyNA(selected) ||
       !all(selected %in% available)
   ) {
     .cli_abort(
@@ -446,7 +446,7 @@ select_cmdstan_draws <- function(draws_array, parname, index = TRUE) {
   variable_names <- dimnames(draws_array)[[3]]
   prefix <- paste0(parname, '[')
   indexed_names <- variable_names[
-    substring(variable_names, 1, nchar(prefix)) == prefix
+    startsWith(variable_names, prefix)
   ]
   indexed <- length(indexed_names) > 0
 
@@ -454,7 +454,7 @@ select_cmdstan_draws <- function(draws_array, parname, index = TRUE) {
     selected_names <- if (isTRUE(index)) indexed_names else indexed_names[index]
     if (
       length(selected_names) == 0 ||
-        any(is.na(selected_names)) ||
+        anyNA(selected_names) ||
         !all(selected_names %in% variable_names)
     ) {
       .cli_abort(

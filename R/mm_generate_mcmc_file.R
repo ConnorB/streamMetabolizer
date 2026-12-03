@@ -1393,7 +1393,7 @@ mm_generate_mcmc_files <- function() {
   attr(acor_opts, 'out.attrs') <- NULL
   opts <- rbind(opts, acor_opts)
 
-  for (i in 1:nrow(opts)) {
+  for (i in seq_len(nrow(opts))) {
     do.call(mm_generate_mcmc_file, opts[i, ])
   }
 }

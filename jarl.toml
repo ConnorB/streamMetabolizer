@@ -1,8 +1,17 @@
 [lint]
 extend-select = ["DPLYR", "TESTTHAT"]
-ignore = ["internal_function", "unused_function"]
+ignore = ["internal_function", "unused_function", "expect_true_false"]
 default-exclude = true
-exclude = ["docs/", "_site/", ".quarto/", "tmp/", ".claude/", "*.gpkg", "**/*.gpkg"]
+exclude = [
+    "docs/",
+    "_site/",
+    ".quarto/",
+    "tmp/",
+    ".claude/",
+    "*.gpkg",
+    "**/*.gpkg",
+    "R/mm_generate_mcmc_file_deprecated.R",
+]
 check-roxygen = true
 fix-roxygen = false
 

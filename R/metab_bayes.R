@@ -188,7 +188,7 @@ metab_bayes <- function(
       if (length(specs$keep_mcmcs) != 1) {
         .cli_abort("Logical {.code specs$keep_mcmcs} must have length 1.")
       }
-    } else if (specs$split_dates == FALSE) {
+    } else if (!specs$split_dates) {
       .cli_abort(
         "{.code specs$keep_mcmcs} must be a single logical value when {.code specs$split_dates} is {.val FALSE}."
       )
@@ -197,7 +197,7 @@ metab_bayes <- function(
       if (length(specs$keep_mcmc_data) != 1) {
         .cli_abort("Logical {.code specs$keep_mcmc_data} must have length 1.")
       }
-    } else if (specs$split_dates == FALSE) {
+    } else if (!specs$split_dates) {
       .cli_abort(
         "{.code specs$keep_mcmc_data} must be a single logical value when {.code specs$split_dates} is {.val FALSE}."
       )
@@ -205,7 +205,7 @@ metab_bayes <- function(
 
     # model the data. create outputs bayes_all (a data.frame) and bayes_mcmc (an
     # MCMC object from Stan)
-    if (specs$split_dates == TRUE) {
+    if (specs$split_dates) {
       if (!is.logical(specs$keep_mcmcs)) {
         specs$keep_mcmcs <- as.Date(specs$keep_mcmcs)
       }
@@ -251,7 +251,7 @@ metab_bayes <- function(
       ) {
         bayes_all$errors <- c(bayes_all$errors, "no valid days of data")
       }
-    } else if (specs$split_dates == FALSE) {
+    } else if (!specs$split_dates) {
       # all days at a time, after first filtering out bad days
       filtered <- mm_filter_valid_days(
         data,
@@ -1107,7 +1107,7 @@ runstan_bayes <- function(
     )]
     stan_sum <- as.data.frame(stan_sum)
     rownames(stan_sum) <- stan_sum[, "variable"]
-    stan_sum <- stan_sum[, !(names(stan_sum) == "variable")]
+    stan_sum <- stan_sum[, names(stan_sum) != "variable"]
     stan_mat <- as.matrix(stan_sum)
     if (keep_mcmc) {
       # CmdStan output files are temporary and fit contents are read lazily.
@@ -1449,7 +1449,7 @@ format_mcmc_mat_split <- function(
     setNames(paste0(names_params, "_", names_stats))
 
   # add the model object as a df column if requested
-  if (keep_mcmc == TRUE) {
+  if (keep_mcmc) {
     mcmc_out <- mutate(mcmc_out, mcmcfit = list(runmcmc_out))
   }
 
@@ -1632,7 +1632,7 @@ format_mcmc_mat_nosplit <- function(
   })
 
   # add the model object as a list item if requested
-  if (keep_mcmc == TRUE) {
+  if (keep_mcmc) {
     mcmc_out <- c(mcmc_out, list(mcmcfit = runmcmc_out))
   }
 

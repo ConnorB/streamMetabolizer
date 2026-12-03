@@ -26,13 +26,13 @@ test_that('predict_metab works on allmodel types', {
   # metab_mle
   mm <- metab_mle(data = dat)
   mp <- predict_metab(mm)
-  expect_equal(names(mp), expected_cols)
+  expect_named(mp, expected_cols)
   expect_equal(nrow(mp), 3)
 
   # metab_night
   mm <- metab_night(data = data_metab('3', day_start = 12, day_end = 36))
   mp <- predict_metab(mm)
-  expect_equal(names(mp), expected_cols)
+  expect_named(mp, expected_cols)
   expect_equal(nrow(mp), 3)
 
   # metab_bayes
@@ -47,7 +47,7 @@ test_that('predict_metab works on allmodel types', {
     data = dat
   )
   mp <- predict_metab(mm)
-  expect_equal(names(mp), expected_cols)
+  expect_named(mp, expected_cols)
   expect_equal(nrow(mp), 3)
 
   # metab_sim
@@ -59,7 +59,7 @@ test_that('predict_metab works on allmodel types', {
   )
   mm <- metab_sim(specs(mm_name('sim')), data = dat, data_daily = dat_daily)
   mp <- predict_metab(mm)
-  expect_equal(names(mp), expected_cols)
+  expect_named(mp, expected_cols)
   expect_equal(nrow(mp), 3)
 })
 

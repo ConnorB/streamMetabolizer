@@ -219,12 +219,12 @@ manual_test1 <- function() {
       metab(data = dat)
 
     # run the model through its interface paces
-    expect_equal(
-      1,
-      length(grep(
+    expect_length(
+      grep(
         "SAMPLING FOR MODEL 'b_np_oi_tr_plrckm' NOW",
         get_log(mm)$MCMC_All_Days
-      ))
+      ),
+      1
     )
     expect_lt(get_fitting_time(mm)['elapsed'], 120)
     expect_lt(rmse_DO(predict_DO(mm)), 0.2)

@@ -147,7 +147,7 @@ test_that("mm_validate_data works", {
     'metab_mle'
   )
   expect_type(val_out, 'list')
-  expect_equal(names(val_out), c('data', 'data_daily'))
+  expect_named(val_out, c('data', 'data_daily'))
   expect_s3_class(val_out[[1]], 'data.frame')
 
   # notices missing, extra, badly unitted columns in data; accepts non-unitted data
@@ -304,7 +304,7 @@ test_that("mm_filter_valid_days works", {
   # filter to specified hours
   french <- data_metab('10', res = '30', day_start = 6, day_end = 14)
   french_filt1 <- mm_filter_valid_days(french, day_start = 10, day_end = 12)
-  expect_equal(names(french_filt1), c('data', 'data_daily', 'removed'))
+  expect_named(french_filt1, c('data', 'data_daily', 'removed'))
   expect_equal(nrow(french_filt1$data), 4 * 10)
 
   # filter to specified days

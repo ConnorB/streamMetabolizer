@@ -19,7 +19,7 @@ mm_predict_DO_1ply <- function(
   # the daily metabolism-relevant parameter estimates are in data_daily_ply.
   # skip today (return DO.mod=NAs) if they're missing. otherwise, proceed to
   # predict DO
-  if (nrow(data_daily_ply) == 0 || any(is.na(data_daily_ply))) {
+  if (nrow(data_daily_ply) == 0 || anyNA(data_daily_ply)) {
     data_ply$DO.mod <- rep(NA_real_, nrow(data_ply))
     return(data_ply)
   }

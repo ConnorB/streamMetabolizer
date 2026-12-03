@@ -138,7 +138,7 @@ data_metab <- function(
       '3' = day2_start + 31:60,
       '10' = c(day3_start + 71:130, (day3_start + 2 * day_length) + 14:55)
     )
-    french <- french[sort(c(1:nrow(french), dup_rows)), ]
+    french <- french[sort(c(seq_len(nrow(french)), dup_rows)), ]
   }
 
   # subset by resolution

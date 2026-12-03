@@ -109,7 +109,7 @@ mm_model_by_ply <- function(
     !is.null(data) &&
       nrow(data) > 1 &&
       "solar.time" %in% names(data) &&
-      all(!is.na(data$solar.time))
+      !anyNA(data$solar.time)
   ) {
     data <- data[order(data$solar.time), ]
   }
@@ -117,7 +117,7 @@ mm_model_by_ply <- function(
     !is.null(data_daily) &&
       nrow(data_daily) > 1 &&
       "date" %in% names(data_daily) &&
-      all(!is.na(data_daily$date))
+      !anyNA(data_daily$date)
   ) {
     data_daily <- data_daily[order(data_daily$date), ]
   }
@@ -129,7 +129,7 @@ mm_model_by_ply <- function(
   if (!('solar.time' %in% names(data.plys))) {
     .cli_abort("{.arg data} must contain a {.var solar.time} column.")
   }
-  if (any(is.na(data.plys$solar.time))) {
+  if (anyNA(data.plys$solar.time)) {
     .cli_abort("{.var solar.time} cannot contain missing values.")
   }
   min_timestep <- mm_get_timestep(data$solar.time, format = 'unique')[1]
@@ -294,7 +294,7 @@ mm_model_by_ply <- function(
       timestep_days <- if (isTRUE(timestep_days)) {
         mm_get_timestep(data_ply$solar.time, format = 'mean')
       } else if (
-        is.na(timestep_days) || is.null(timestep_days) || timestep_days == FALSE
+        is.na(timestep_days) || is.null(timestep_days) || !timestep_days
       ) {
         NA
       } else {

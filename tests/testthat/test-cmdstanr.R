@@ -86,10 +86,10 @@ test_that('CmdStan cache keys include the toolchain and model contents', {
   )
 
   expect_equal(first, same)
-  expect_identical(identical(first, other_cmdstan), FALSE)
-  expect_identical(identical(first, other_cmdstanr), FALSE)
-  expect_identical(identical(first, other_platform), FALSE)
-  expect_identical(identical(first, changed), FALSE)
+  expect_disjoint(
+    first,
+    c(other_cmdstan, other_cmdstanr, other_platform, changed)
+  )
   expect_all_true(dir.exists(c(
     first,
     other_cmdstan,
@@ -120,7 +120,7 @@ test_that('the default CmdStan cache always resolves to a writable directory', {
   on.exit(options(old_options), add = TRUE)
 
   cache_dir <- cmdstan_cache_dir(stan_file, '2.39.0')
-  expect_equal(dir.exists(cache_dir), TRUE)
+  expect_identical(dir.exists(cache_dir), TRUE)
   expect_equal(unname(file.access(cache_dir, mode = 2)), 0)
 })
 
