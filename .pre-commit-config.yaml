@@ -3,16 +3,17 @@ repos:
     rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
+        exclude: ^tests/testthat/_snaps/
       - id: trailing-whitespace
         args: ["--markdown-linebreak-ext=md,qmd"]
 
   - repo: https://github.com/posit-dev/air-pre-commit
-    rev: 0.10.0
+    rev: 0.13.0
     hooks:
       - id: air-format
 
   - repo: https://github.com/lorenzwalthert/precommit
-    rev: v0.4.3.9029
+    rev: v0.4.3.9034
     hooks:
       - id: use-tidy-description
         args: [--root=.]

@@ -310,7 +310,7 @@ metab_bayes <- function(
   core_cols <- grepl("^(date|GPP|ER|K600)", names(bayes_all$daily))
   success <- any(complete.cases(bayes_all$daily[core_cols])) &&
     length(bayes_all$errors) == 0 &&
-    length(bayes_all$fit$errors[bayes_all$fit$valid_day] != '') == 0
+    !any(bayes_all$fit$errors[bayes_all$fit$valid_day] != '')
   if (success) {
     mm@data <- predict_DO(mm)
   } else {
@@ -526,6 +526,9 @@ bayes_allply <- function(
       list(
         daily = data.frame(
           date = date_df$date,
+          GPP_daily_mean = na_vec,
+          ER_daily_mean = na_vec,
+          K600_daily_mean = na_vec,
           GPP_daily_2.5pct = na_vec,
           GPP_daily_50pct = na_vec,
           GPP_daily_97.5pct = na_vec,
@@ -575,11 +578,14 @@ bayes_allply <- function(
         ) |>
         arrange(date)
     } else {
-      GPP_daily_2.5pct <- GPP_daily_50pct <- GPP_daily_97.5pct <- ER_daily_2.5pct <- ER_daily_50pct <- ER_daily_97.5pct <-
+      GPP_daily_mean <- ER_daily_mean <- K600_daily_mean <- GPP_daily_2.5pct <- GPP_daily_50pct <- GPP_daily_97.5pct <- ER_daily_2.5pct <- ER_daily_50pct <- ER_daily_97.5pct <-
         K600_daily_2.5pct <- K600_daily_50pct <- K600_daily_97.5pct <- valid_day <- warnings <- errors <- '.dplyr.var'
       bayes_allday$daily <-
         mutate(
           removed,
+          GPP_daily_mean = NA,
+          ER_daily_mean = NA,
+          K600_daily_mean = NA,
           GPP_daily_2.5pct = NA,
           GPP_daily_50pct = NA,
           GPP_daily_97.5pct = NA,
@@ -594,6 +600,9 @@ bayes_allply <- function(
         ) |>
         select(
           date,
+          GPP_daily_mean,
+          ER_daily_mean,
+          K600_daily_mean,
           GPP_daily_2.5pct,
           GPP_daily_50pct,
           GPP_daily_97.5pct,
@@ -679,7 +688,7 @@ prepdata_bayes <- function(
   unique_dates <- apply(obs_dates, MARGIN = 2, FUN = function(timevec) {
     unique(timevec)
   })
-  if (!all.equal(unique_dates, names(date_table))) {
+  if (!isTRUE(all.equal(unique_dates, names(date_table)))) {
     .cli_abort("Could not align the supplied dates in a matrix.")
   }
 
@@ -953,6 +962,10 @@ runstan_bayes <- function(
     if (verbose) {
       .cli_inform("Sampling the Stan model.")
     }
+    # chains run in parallel write to the console from worker processes, where
+    # capture.output() cannot reach them, so silence them unless verbose
+    n_parallel <- min(n_chains, n_cores)
+    stan_iter <- saved_steps + burnin_steps
     consolelog <- capture.output(
       runstan_out <- rstan::sampling(
         object = stan_mobj,
@@ -961,12 +974,17 @@ runstan_bayes <- function(
         include = TRUE,
         chains = n_chains,
         warmup = burnin_steps,
-        iter = saved_steps + burnin_steps,
+        iter = stan_iter,
         thin = thin_steps,
         init = "random",
         verbose = verbose,
         open_progress = FALSE,
-        cores = min(n_chains, n_cores)
+        refresh = if (!verbose && n_parallel > 1) {
+          0
+        } else {
+          max(stan_iter %/% 10, 1)
+        },
+        cores = n_parallel
       ),
       split = verbose
     )
@@ -1172,13 +1190,17 @@ load_rstan_model <- function(
   stan_model_fn = rstan_stan_model
 ) {
   cache_file <- rstan_cache_file(model_path)
+  model_name <- tools::file_path_sans_ext(basename(model_path))
   stan_mobj <- NULL
   if (file.exists(cache_file)) {
     stan_mobj <- tryCatch(
       readRDS(cache_file),
       error = function(e) NULL
     )
-    if (!inherits(stan_mobj, 'stanmodel')) {
+    # models cached before they were named after their file are recompiled
+    if (
+      !inherits(stan_mobj, 'stanmodel') || stan_mobj@model_name != model_name
+    ) {
       stan_mobj <- NULL
     } else if (verbose) {
       .cli_inform("Loading the cached RStan model from {.file {cache_file}}.")
@@ -1194,6 +1216,7 @@ load_rstan_model <- function(
     compile_time <- system.time({
       stan_mobj <- stan_model_fn(
         file = model_path,
+        model_name = model_name,
         save_dso = TRUE,
         auto_write = FALSE,
         verbose = verbose

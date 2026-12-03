@@ -40,18 +40,14 @@ test_that("metab_models have default predict_metab and predict_DO methods", {
   expect_null(predict_DO(mm))
 })
 
-# slow, therefore manual
-manual_test <- function() {
-  test_that("metab_models can be saved & reloaded (see helper-save_load.R)", {
-    # save and reload
-    mm <- metab_model()
+test_that("metab_models can be saved & reloaded (see helper-save_load.R)", {
+  test_save_load_recovery(metab_model())
+})
 
-    # see if saveRDS with gzfile, compression=9 works well
-    rdstimes <- save_load_timing(mm, reps = 1) # autoloaded b/c script begins with 'helper' and is in this directory
-    expect_contains(rdstimes$typelevel[1:3], 'gz6')
-    plot_save_load_timing(rdstimes)
-
-    # save and load the mm, make sure it stays the same
-    test_save_load_recovery(mm)
-  })
-}
+test_that("summarize_stopwarn_msgs accepts all-NA message columns", {
+  expect_null(summarize_stopwarn_msgs(NA))
+  expect_equal(
+    summarize_stopwarn_msgs(c('a; b', 'a')),
+    c('1 date: b', '2 dates: a')
+  )
+})

@@ -22,3 +22,4 @@
     Condition
       Error in `stan_model_hash()`:
       ! `model_path` must identify an existing Stan file.
+

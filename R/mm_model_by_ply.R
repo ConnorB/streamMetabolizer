@@ -350,11 +350,13 @@ mm_model_by_ply <- function(
       ),
       error = function(e) {
         # and if it REALLY doesn't work, just return an empty 1-column df
-        if (inherits(data, "tbl_df")) {
-          tibble::tibble(date = as.Date(character()))
-        } else {
-          data.frame(date = as.Date(character()))
-        }
+        list(
+          if (inherits(data, "tbl_df")) {
+            tibble::tibble(date = as.Date(character()))
+          } else {
+            data.frame(date = as.Date(character()))
+          }
+        )
       }
     )
   }

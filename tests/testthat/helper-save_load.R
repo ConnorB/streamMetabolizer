@@ -91,7 +91,7 @@ save_load_timing <- function(dat, reps = 10, ...) {
 plot_save_load_timing <- function(times) {
   library(ggplot2)
   ggplot(times, aes(x = typelevel, group = 1)) +
-    geom_line(aes(y = timesize), color = 'purple', size = 2) +
+    geom_line(aes(y = timesize), color = 'purple', linewidth = 2) +
     geom_line(aes(y = total * max(timesize) / max(total)), color = 'red') +
     geom_line(aes(y = size * max(timesize) / max(size)), color = 'blue')
 }

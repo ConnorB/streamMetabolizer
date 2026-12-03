@@ -200,11 +200,11 @@ manual_test1 <- function() {
   library(dplyr)
   source('tests/testthat/helper-rmse_DO.R')
 
-  test_that("lots of bayesian models available", {
+  manual_test_that("lots of bayesian models available", {
     expect_lt(42, length(mm_valid_names('bayes')))
   })
 
-  test_that("simple bayesian models run and implement the interface", {
+  manual_test_that("simple bayesian models run and implement the interface", {
     # simple test data (except for being light saturating)
     dat <- data_metab('1', res = '30')
 
@@ -230,7 +230,7 @@ manual_test1 <- function() {
     expect_lt(rmse_DO(predict_DO(mm)), 0.2)
     plot_metab_preds(mm)
     plot_DO_preds(mm)
-    traceplot(get_mcmc(mm), pars = 'GPP_daily')
+    rstan::traceplot(get_mcmc(mm), pars = 'GPP_daily')
 
     # 4-core model
     mm <- mm_name('bayes', err_proc_acor = FALSE, err_proc_iid = FALSE) |>
@@ -243,18 +243,14 @@ manual_test1 <- function() {
       metab(data = dat)
 
     # run the model through its interface paces
-    expect_equal(
-      2,
-      length(grep(
-        "SAMPLING FOR MODEL 'b_np_oi_tr_plrckm' NOW",
-        get_log(mm)$MCMC_All_Days
-      ))
-    )
+    # rstan does not return the output of parallel chains, so count the chains
+    # in the fit instead of in the log
+    expect_equal(get_mcmc(mm)@sim$chains, 2)
     expect_lt(get_fitting_time(mm)['elapsed'], 120)
     expect_lt(rmse_DO(predict_DO(mm)), 0.2)
     plot_metab_preds(mm)
     plot_DO_preds(mm)
-    traceplot(get_mcmc(mm), pars = 'GPP_daily')
+    rstan::traceplot(get_mcmc(mm), pars = 'GPP_daily')
   })
 
   # sp() applies to next two test_that calls
@@ -273,7 +269,7 @@ manual_test1 <- function() {
     )
   }
 
-  test_that("error-free models can be run with split or combined dates", {
+  manual_test_that("error-free models can be run with split or combined dates", {
     dat <- data_metab('1', res = '30')
     nosplit <- metab(sp(split_dates = FALSE), dat)
     split <- metab(sp(split_dates = TRUE), dat)
@@ -303,10 +299,13 @@ manual_test1 <- function() {
     )
   })
 
-  test_that("error and warning messages are printed with the mm object if present", {
+  manual_test_that("error and warning messages are printed with the mm object if present", {
     dat <- data_metab('1', res = '30', flaws = c('missing start'))
-    expect_snapshot(metab(sp(FALSE), dat))
-    expect_snapshot(metab(sp(TRUE), dat))
+    expect_output(
+      print(metab(sp(FALSE), dat)),
+      "data don't start when expected"
+    )
+    expect_output(print(metab(sp(TRUE), dat)), "data don't start when expected")
 
     dat <- data_metab('3', res = '30', flaws = c('missing middle'))
     expect_equal(
@@ -848,3 +847,11 @@ useful_code <- function() {
   expect_s4_class(get_mcmc(mm)[[2]], "stanfit")
   get_fit(mm)[grep("Rhat", names(get_fit(mm)))]
 }
+
+test_that("Bayesian models without valid days still report NA parameters", {
+  dat <- data_metab('1', res = '30', flaws = c('missing start'))
+  mm <- suppressWarnings(metab(specs(mm_name('bayes')), dat))
+  params <- get_params(mm)
+  expect_all_true(c(is.na(params[c('GPP.daily', 'ER.daily', 'K600.daily')])))
+  expect_match(params$errors, "data don't start when expected")
+})

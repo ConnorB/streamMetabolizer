@@ -113,6 +113,33 @@ test_that('RStan compilation preserves the original compiler error', {
   )
 })
 
+test_that('RStan models are named after their file and stale names recompile', {
+  skip_if_not_installed('rstan')
+
+  stan_file <- file.path(tempfile(), 'my_model.stan')
+  dir.create(dirname(stan_file))
+  writeLines('parameters { real y; } model { y ~ normal(0, 1); }', stan_file)
+  old_options <- options(
+    streamMetabolizer.rstan_cache_dir = tempfile('streamMetabolizer-cache-')
+  )
+  on.exit(options(old_options), add = TRUE)
+
+  names_used <- character()
+  fake_compile <- function(model_name, ...) {
+    names_used <<- c(names_used, model_name)
+    methods::new('stanmodel', model_name = model_name)
+  }
+  saveRDS(
+    methods::new('stanmodel', model_name = 'anon_model'),
+    rstan_cache_file(stan_file)
+  )
+
+  load_rstan_model(stan_file, stan_model_fn = fake_compile)
+  load_rstan_model(stan_file, stan_model_fn = fake_compile)
+
+  expect_equal(names_used, 'my_model')
+})
+
 test_that('RStan caches models and retained fits survive serialization', {
   skip_if_no_rstan_compilation()
 

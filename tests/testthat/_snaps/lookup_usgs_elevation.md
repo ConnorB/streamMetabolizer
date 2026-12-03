@@ -1,13 +1,40 @@
-# lookup_usgs_elevation rejects a missing elevation
+# lookup_usgs_elevation falls back to aws with a message
 
     Code
-      lookup_usgs_elevation(39, -96, max_tries = 1)
+      elevation <- lookup_usgs_elevation(48.85, 2.35)
+    Message
+      Used AWS terrain tiles because the USGS Elevation Point Query Service failed.
+      i EPQS: HTTP 503
+
+---
+
+    Code
+      elevation <- lookup_usgs_elevation(48.85, 2.35)
+    Message
+      Used AWS terrain tiles because the USGS Elevation Point Query Service failed.
+      i EPQS: no elevation for this point
+
+# lookup_usgs_elevation errors when no source has an elevation
+
+    Code
+      lookup_usgs_elevation(39, -96)
     Condition
       Error in `lookup_usgs_elevation()`:
-      ! The USGS Elevation Point Query Service returned no elevation for latitude 39 and longitude -96.
-      i The service only covers the United States and its territories.
+      ! No elevation was returned for latitude 39 and longitude -96.
+      x EPQS: HTTP 503
+      x AWS terrain tiles: No internet connection.
 
-# lookup_usgs_elevation validates coordinates and units
+---
+
+    Code
+      lookup_usgs_elevation(39, -96)
+    Condition
+      Error in `lookup_usgs_elevation()`:
+      ! No elevation was returned for latitude 39 and longitude -96.
+      x EPQS: no elevation for this point
+      x AWS terrain tiles: no elevation for this point
+
+# lookup_usgs_elevation validates inputs
 
     Code
       lookup_usgs_elevation(91, -96)
@@ -39,12 +66,3 @@
       Error in `lookup_usgs_elevation()`:
       ! `units` must be a single string.
 
-# lookup_usgs_elevation wraps request failures
-
-    Code
-      lookup_usgs_elevation(39, -96, max_tries = 1)
-    Condition
-      Error in `lookup_usgs_elevation()`:
-      ! Failed to query the USGS Elevation Point Query Service.
-      Caused by error in `httr2::req_perform()`:
-      ! HTTP 503 Service Unavailable.

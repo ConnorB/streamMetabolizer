@@ -22,3 +22,4 @@
     Condition
       Error in `stan_model_fn()`:
       ! compiler exploded
+

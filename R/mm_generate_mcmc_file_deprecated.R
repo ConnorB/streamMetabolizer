@@ -163,7 +163,7 @@ mm_generate_mcmc_file_deprecated <- function(
         halfnormal = sprintf('%s_sigma * %s_scaled', Y, Y), # scaled = normal(0,1)
         lognormal = sprintf('exp(%s_meanlog + %s_sdlog * %s_scaled)', Y, Y, Y), # scaled = norm(0,1)
         normal = sprintf('%s_sigma * %s_scaled', Y, Y), # scaled = norm(0,1)
-        uniform = sprintf('%s_min + (%s_max - %s_min) * %s_scaled', Y, Y), # scaled = unif(0,1)
+        uniform = sprintf('%s_min + (%s_max - %s_min) * %s_scaled', Y, Y, Y, Y), # scaled = unif(0,1)
         .cli_abort(
           "No scaling function is available for distribution {.val {distrib}}."
         )

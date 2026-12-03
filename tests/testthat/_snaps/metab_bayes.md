@@ -10,3 +10,4 @@
       1 divergent transition after warmup.
       Warning:
       5 transitions hit the maximum tree depth.
+

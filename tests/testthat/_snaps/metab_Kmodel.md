@@ -52,3 +52,4 @@
       Error in `predict_DO()`:
       ! <metab_Kmodel> objects cannot predict dissolved oxygen.
       i Use `get_params()` to retrieve predicted K values.
+

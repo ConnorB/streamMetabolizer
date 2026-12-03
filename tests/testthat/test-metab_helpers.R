@@ -277,6 +277,14 @@ test_that("mm_is_valid_day works", {
   )
 })
 
+test_that("mm_filter_valid_days handles data with no valid days", {
+  dat <- data_metab('1', res = '30', flaws = c('missing start'))
+  filtered <- mm_filter_valid_days(dat, day_start = 4, day_end = 28)
+  expect_equal(nrow(filtered$data), 0)
+  expect_named(filtered$data, c("date", names(dat)))
+  expect_equal(filtered$removed$errors, "data don't start when expected")
+})
+
 test_that("mm_filter_valid_days works", {
   library(dplyr)
 

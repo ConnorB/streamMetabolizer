@@ -2,16 +2,9 @@
 % Please edit documentation in R/lookup_usgs_elevation.R
 \name{lookup_usgs_elevation}
 \alias{lookup_usgs_elevation}
-\title{Use USGS API (USGS Elevation Point Query Service) to determine approximate
-local elevation}
+\title{Look up approximate local elevation}
 \usage{
-lookup_usgs_elevation(
-  latitude,
-  longitude,
-  units = "m",
-  timeout = 30,
-  max_tries = 3
-)
+lookup_usgs_elevation(latitude, longitude, units = "m")
 }
 \arguments{
 \item{latitude}{Degrees latitude (positive for north) of the location to look
@@ -22,20 +15,17 @@ look up.}
 
 \item{units}{A single string specifying the elevation units. Accepts \code{"m"},
 \code{"meters"}, \code{"ft"}, or \code{"feet"}, case-insensitively.}
-
-\item{timeout}{A single positive number giving the request timeout in
-seconds.}
-
-\item{max_tries}{A single positive integer giving the maximum number of
-request attempts.}
 }
 \value{
 The numeric elevation in the requested units.
 }
 \description{
-This is meant to supply an APPROXIMATE elevation, with no guarantees on
-precision or on the lifetime of the API service used by the function. The
-lookup uses the JSON response from the service.
+Looks up elevation for a point with \code{\link[elevatr:get_elev_point]{elevatr::get_elev_point()}}. The USGS
+Elevation Point Query Service (EPQS, United States and territories only) is
+tried first. If it fails or returns no elevation, Amazon Web Services terrain
+tiles (global, zoom level 14) are used instead and a message says so. This is
+meant to supply an APPROXIMATE elevation, with no guarantees on precision or
+on the lifetime of the web services used.
 }
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
@@ -51,6 +41,9 @@ elevation_ft <- lookup_usgs_elevation(
   units = "ft"
 )
 elevation_ft
+
+# outside the United States
+lookup_usgs_elevation(latitude = 48.85, longitude = 2.35)
 \dontshow{\}) # examplesIf}
 }
 \references{

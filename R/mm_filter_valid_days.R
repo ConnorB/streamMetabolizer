@@ -31,8 +31,9 @@ mm_filter_valid_days <- function(
   # function to filter the instantaneous data using validity, record dates that
   # are removed and the reasons for removal in a parent variable named removed
   filter_fun <- function(data_ply, ply_date, ply_validity, ...) {
-    if (isTRUE(ply_validity)) {
-      # day is valid
+    # mm_model_by_ply() probes with an NA date for column names when no day is
+    # kept; return the empty ply so the output keeps the input columns
+    if (isTRUE(ply_validity) || is.na(ply_date)) {
       data_ply
     } else {
       removed <<- c(

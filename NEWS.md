@@ -8,9 +8,13 @@
 
 * improved package maintenance with writable Stan-cache fallbacks, modernized dependencies, concise startup output, and automated R CMD check coverage
 
-* `lookup_usgs_elevation()` now uses httr2 with coordinate and unit validation, configurable timeouts and retries, and clearer service errors; it returns the numeric elevation directly and no longer requires the legacy RCurl, XML, or jsonlite packages.
+* `lookup_usgs_elevation()` now uses `elevatr::get_elev_point()` (now a suggested package) with coordinate and unit validation and clearer errors. It tries the USGS Elevation Point Query Service first and falls back to global AWS terrain tiles (zoom level 14) with a message when that fails or returns no elevation. Errors now report why each source failed, and the `timeout` and `max_tries` arguments were removed. It returns the numeric elevation directly.
 
 * `metab()`, `mm_model_by_ply()`, `mm_filter_valid_days()`, and `calc_light_merged()` now accept tibbles without coercing them to base data frames, and model data and prediction outputs preserve tibble classes.
+
+* `metab()` for Bayesian models with no valid days can now be printed and passed to `get_params()` instead of failing. `mm_filter_valid_days()` and `mm_model_by_ply()` no longer error when every day is removed.
+
+* `metab_bayes()` models fitted with RStan are now named after their Stan file instead of `anon_model` in the sampler output, and a cached model compiled under the old name is recompiled. Parallel RStan chains no longer print to the console when `verbose = FALSE`.
 
 * `metab_inputs()` now uses structured cli messages for model specifications, optional inputs, and model information guidance.
 

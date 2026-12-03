@@ -150,7 +150,7 @@ summarize_stopwarn_msgs <- function(msgs) {
   if (is.null(msgs)) {
     return(c())
   }
-  split_msgs <- unlist(strsplit(msgs, '; '))
+  split_msgs <- unlist(strsplit(as.character(msgs), '; '))
   tbl_msgs <- sort(table(split_msgs))
   if (length(tbl_msgs) == 0) {
     c()

@@ -23,3 +23,4 @@
       .cli_inform(c(v = "Processed {n} row{?s}"))
     Message
       v Processed 2 rows
+

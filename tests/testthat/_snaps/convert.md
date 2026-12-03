@@ -32,3 +32,4 @@
       i Check that `local.time` contains local clock time.
     Output
       [1] "2014-02-01 00:01:19 UTC"
+
