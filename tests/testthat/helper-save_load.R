@@ -9,7 +9,7 @@ roundtrip <- function(dat, con_fun, reps = 10, ...) {
     unit = 'ms'
   )$mean
   load <- summary(
-    microbenchmark::microbenchmark(x <- readRDS(test)),
+    microbenchmark::microbenchmark(readRDS(test)),
     unit = 'ms'
   )$mean
   size <- file.info(test)$size / (1024)^2

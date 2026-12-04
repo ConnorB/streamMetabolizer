@@ -45,22 +45,30 @@ specs('b_Kb_oipi_tr_plrckm.stan', K600_lnQ_nodes_centers=brks)
 
 # by 'number' method
 bins_num <- calc_bins(ln.disch, 'number', n=5)
-df_num <- data.frame(t=1:length(ln.disch), vec=ln.disch, bin=bins_num$names[bins_num$vec])
+df_num <- data.frame(
+  t = seq_along(ln.disch), vec = ln.disch, bin = bins_num$names[bins_num$vec]
+)
 table(bins_num$vec)
 
 # by 'interval' method
 bins_int <- calc_bins(ln.disch, 'interval', n=5)
-df_int <- data.frame(t=1:length(ln.disch), vec=ln.disch, bin=bins_int$names[bins_int$vec])
+df_int <- data.frame(
+  t = seq_along(ln.disch), vec = ln.disch, bin = bins_int$names[bins_int$vec]
+)
 table(bins_int$vec)
 
 # by 'width' method
 bins_wid <- calc_bins(ln.disch, 'width', width=0.2, boundary=0)
-df_wid <- data.frame(t=1:length(ln.disch), vec=ln.disch, bin=bins_wid$names[bins_wid$vec])
+df_wid <- data.frame(
+  t = seq_along(ln.disch), vec = ln.disch, bin = bins_wid$names[bins_wid$vec]
+)
 table(bins_wid$vec)
 
 # choose your own arbitrary breaks
 bins_arb <- calc_bins(ln.disch, bounds=seq(-4,4,by=1))
-df_arb <- data.frame(t=1:length(ln.disch), vec=ln.disch, bin=bins_arb$names[bins_arb$vec])
+df_arb <- data.frame(
+  t = seq_along(ln.disch), vec = ln.disch, bin = bins_arb$names[bins_arb$vec]
+)
 table(bins_arb$vec)
 library(ggplot2)
 ggplot(df_num, aes(x=t, y=vec, color=bin)) + geom_point() +

@@ -92,7 +92,7 @@ mm_is_valid_day <- function(
 
   # Require that the data span the full expected period (e.g., from 10:30pm on
   # preceding day to 6am on following day)
-  if ('full_day' %in% day_tests & is.finite(timestep.days)) {
+  if ('full_day' %in% day_tests && is.finite(timestep.days)) {
     # date_counts <- table(format(data_ply$solar.time, "%Y-%m-%d"))
     # ply_date <- names(date_counts)[which.max(date_counts)]
     date_start <- as.POSIXct(
@@ -125,9 +125,9 @@ mm_is_valid_day <- function(
 
   # Require that on each day solar.time has a ~single, ~consistent time step
   # (with tolerance of 0.2% of mean timestep length)
-  if ('even_timesteps' %in% day_tests & is.finite(timestep.days)) {
+  if ('even_timesteps' %in% day_tests && is.finite(timestep.days)) {
     tryCatch(
-      ts <- mm_get_timestep(
+      mm_get_timestep(
         data_ply$solar.time,
         format = 'unique',
         require_unique = TRUE,

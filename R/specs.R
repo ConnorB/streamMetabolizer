@@ -930,7 +930,8 @@ specs <- function(
   )
 
   # stop if truly irrelevant arguments were given
-  if (length(irrelevant <- not_missing[!(not_missing %in% included)]) > 0) {
+  irrelevant <- not_missing[!(not_missing %in% included)]
+  if (length(irrelevant) > 0) {
     .cli_abort("Irrelevant argument{?s}: {.arg {irrelevant}}.")
   }
 

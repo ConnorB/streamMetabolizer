@@ -105,7 +105,7 @@ manual_test4 <- function() {
     type = 'bayes',
     pool_K600 = 'none', #c('none','normal','linear','binned'),
     err_obs_iid = c(TRUE, FALSE),
-    err_proc_acor = F, #c(FALSE, TRUE),
+    err_proc_acor = FALSE, #c(FALSE, TRUE),
     err_proc_iid = c(FALSE, TRUE),
     ode_method = c('trapezoid', 'euler'),
     GPP_fun = 'linlight',
@@ -554,12 +554,12 @@ manual_test3 <- function() {
       "ER_daily[7]",
       "K600_daily[7]"
     ),
-    inc_warmup = F
+    inc_warmup = FALSE
   )
   traceplot(
     get_mcmc(mm_new2),
     pars = c("K600_daily_beta", "K600_daily_sigma"),
-    inc_warmup = F
+    inc_warmup = FALSE
   )
   pairs(
     get_mcmc(mm_new2),

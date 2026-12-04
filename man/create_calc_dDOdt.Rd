@@ -152,7 +152,7 @@ dDOdt <- create_calc_dDOdt(data, ode_method='euler', GPP_fun='linlight',
 DO.mod.o <- deSolve::ode(
   y=c(DO.mod=data$DO.obs[1]),
   parms=list(GPP.daily=2, ER.daily=-1.4, K600.daily=21),
-  times=1:nrow(data), func=dDOdt, method='euler')[,'DO.mod']
+  times=seq_len(nrow(data)), func=dDOdt, method='euler')[,'DO.mod']
 par(mfrow=c(2,1), mar=c(3,3,1,1)+0.1)
 plot(x=DOtime, y=data$DO.obs)
 lines(x=DOtime, y=DO.mod.m, type='l', col='purple')
@@ -196,7 +196,7 @@ dDOdt.noerr <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
 DO.mod.noerr <- deSolve::ode(
   y=c(DO.mod=data$DO.obs[1]),
   parms=list(GPP.daily=2, ER.daily=-1.4, K600.daily=21),
-  times=1:nrow(data), func=dDOdt.noerr, method='rk4')[,'DO.mod']
+  times=seq_len(nrow(data)), func=dDOdt.noerr, method='rk4')[,'DO.mod']
 lines(x=data$solar.time, y=DO.mod.noerr, type='l', col='purple')
 # with error
 dDOdt.err <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
@@ -204,7 +204,7 @@ dDOdt.err <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
 DO.mod.err <- deSolve::ode(
   y=c(DO.mod=data$DO.obs[1]),
   parms=list(GPP.daily=2, ER.daily=-1.4, K600.daily=21),
-  times=1:nrow(data), func=dDOdt.err, method='rk4')[,'DO.mod']
+  times=seq_len(nrow(data)), func=dDOdt.err, method='rk4')[,'DO.mod']
 lines(x=data$solar.time, y=DO.mod.err, type='l', col='red', lty=2)
 # with same error each timestep is same as with reduced ER
 dDOdt.noerr2 <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
@@ -212,7 +212,7 @@ dDOdt.noerr2 <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
 DO.mod.noerr2 <- deSolve::ode(
   y=c(DO.mod=data$DO.obs[1]),
   parms=list(GPP.daily=2, ER.daily=-1.4+0.4, K600.daily=21),
-  times=1:nrow(data), func=dDOdt.noerr2, method='rk4')[,'DO.mod']
+  times=seq_len(nrow(data)), func=dDOdt.noerr2, method='rk4')[,'DO.mod']
 lines(x=data$solar.time, y=DO.mod.noerr2, type='l', col='green', lty=3)
 # with different timestep, same error value should mean very similar curve
 data <- data_metab('1','30')
@@ -221,7 +221,7 @@ dDOdt.err2 <- create_calc_dDOdt(data, ode_method='rk4', GPP_fun='linlight',
 DO.mod.err2 <- deSolve::ode(
   y=c(DO.mod=data$DO.obs[1]),
   parms=list(GPP.daily=2, ER.daily=-1.4, K600.daily=21),
-  times=1:nrow(data), func=dDOdt.err2, method='rk4')[,'DO.mod']
+  times=seq_len(nrow(data)), func=dDOdt.err2, method='rk4')[,'DO.mod']
 lines(x=data$solar.time, y=DO.mod.err2, type='l', col='black', lty=2)
 \dontshow{\}) # examplesIf}
 }

@@ -47,9 +47,9 @@ manual_tests2 <- function() {
       'binned_sdzero',
       'binned_sdfixed'
     ),
-    err_obs_iid = T, #c(TRUE, FALSE),
-    err_proc_acor = F, #c(FALSE, TRUE),
-    err_proc_iid = F, #c(FALSE, TRUE),
+    err_obs_iid = TRUE, #c(TRUE, FALSE),
+    err_proc_acor = FALSE, #c(FALSE, TRUE),
+    err_proc_iid = FALSE, #c(FALSE, TRUE),
     ode_method = 'trapezoid', #c('trapezoid','euler'),
     GPP_fun = 'linlight',
     ER_fun = 'constant',
@@ -490,12 +490,12 @@ manual_tests <- function() {
     saved_steps = 100,
     verbose = FALSE
   )
-  system.time(
+  system.time({
     fitall <- metab_bayes(
       vfrenchmedium,
       specs = replace(ms, 'split_dates', FALSE)
     )
-  )
+  })
   get_fitting_time(fitall) #
 
   #### diagnostics code to run on any model ####

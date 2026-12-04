@@ -967,25 +967,27 @@ runstan_bayes <- function(
     n_parallel <- min(n_chains, n_cores)
     stan_iter <- saved_steps + burnin_steps
     consolelog <- capture.output(
-      runstan_out <- rstan::sampling(
-        object = stan_mobj,
-        data = data_list,
-        pars = params_out,
-        include = TRUE,
-        chains = n_chains,
-        warmup = burnin_steps,
-        iter = stan_iter,
-        thin = thin_steps,
-        init = "random",
-        verbose = verbose,
-        open_progress = FALSE,
-        refresh = if (!verbose && n_parallel > 1) {
-          0
-        } else {
-          max(stan_iter %/% 10, 1)
-        },
-        cores = n_parallel
-      ),
+      {
+        runstan_out <- rstan::sampling(
+          object = stan_mobj,
+          data = data_list,
+          pars = params_out,
+          include = TRUE,
+          chains = n_chains,
+          warmup = burnin_steps,
+          iter = stan_iter,
+          thin = thin_steps,
+          init = "random",
+          verbose = verbose,
+          open_progress = FALSE,
+          refresh = if (!verbose && n_parallel > 1) {
+            0
+          } else {
+            max(stan_iter %/% 10, 1)
+          },
+          cores = n_parallel
+        )
+      },
       split = verbose
     )
   } else {

@@ -48,14 +48,10 @@ get_params.metab_model <- function(
   ddat <- get_data_daily(metab_model)
 
   # make sure we've got everything we need
-  if (
-    length(
-      missing.metabs <- param.names$required[
-        !param.names$required %in% union(names(fit), names(ddat))
-      ]
-    ) >
-      0
-  ) {
+  missing.metabs <- param.names$required[
+    !param.names$required %in% union(names(fit), names(ddat))
+  ]
+  if (length(missing.metabs) > 0) {
     .cli_abort(
       "Could not find metabolism parameter{?s}: {.var {missing.metabs}}."
     )
