@@ -1,3 +1,19 @@
+test_that("upstream HEAD resolves once and explicit refs override it", {
+  withr::local_envvar(STREAMMETABOLIZER_UPSTREAM_REF = NA)
+  sha <- strrep("a", 40)
+  resolver <- upstream_ref
+  environment(resolver) <- list2env(list(
+    sha = NULL,
+    Sys.which = \(x) x,
+    system2 = \(...) paste0(sha, "\tHEAD")
+  ))
+  expect_identical(resolver(), sha)
+  environment(resolver)$system2 <- \(...) stop("Unexpected second lookup")
+  expect_identical(resolver(), sha)
+  Sys.setenv(STREAMMETABOLIZER_UPSTREAM_REF = "v1")
+  expect_identical(resolver(), "v1")
+})
+
 test_that("every upstream model name is still valid", {
   skip_if_no_upstream()
   types <- c('bayes', 'mle', 'night', 'Kmodel', 'sim')

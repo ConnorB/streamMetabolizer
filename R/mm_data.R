@@ -191,4 +191,4 @@ mm_data_units <- function() {
 # Because metab_models will call mm_data(...) to define their default data, it
 # makes sense to declare all the potential columns as global variables here;
 # otherwise we'd need to do it before defining any of those functions.
-globalVariables(names(mm_data()))
+utils::globalVariables(names(mm_data()))

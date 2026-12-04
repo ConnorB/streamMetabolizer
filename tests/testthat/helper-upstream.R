@@ -2,12 +2,39 @@
 # DOI-USGS/streamMetabolizer. Both packages are called streamMetabolizer, so
 # upstream is installed into its own library and run in a callr subprocess.
 
-upstream_ref <- function() {
-  Sys.getenv(
-    'STREAMMETABOLIZER_UPSTREAM_REF',
-    'b86061a0ab0d948d41e979f600a846769a50feda'
-  )
-}
+# Resolve HEAD once per run so every comparison uses the same cached commit.
+upstream_ref <- local({
+  sha <- NULL
+  function() {
+    ref <- Sys.getenv('STREAMMETABOLIZER_UPSTREAM_REF')
+    if (nzchar(ref) && ref != 'HEAD') {
+      return(ref)
+    }
+    if (is.null(sha)) {
+      testthat::skip_if(
+        Sys.which('git') == '',
+        'Git is required to resolve upstream HEAD'
+      )
+      result <- suppressWarnings(system2(
+        'git',
+        c(
+          'ls-remote',
+          'https://github.com/DOI-USGS/streamMetabolizer.git',
+          'HEAD'
+        ),
+        stdout = TRUE,
+        stderr = FALSE,
+        timeout = 30
+      ))
+      sha <<- substr(grep('^[0-9a-f]{40}\tHEAD$', result, value = TRUE), 1, 40)
+    }
+    testthat::skip_if(
+      length(sha) != 1L,
+      'Could not resolve upstream HEAD on GitHub'
+    )
+    sha
+  }
+})
 
 upstream_lib <- function(ref = upstream_ref()) {
   file.path(
