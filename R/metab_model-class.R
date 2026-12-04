@@ -118,7 +118,7 @@ metab_model <- function(
     metab_daily = metab_daily,
     fit = fit,
     fitting_time = fitting_time,
-    specs = if (class(specs)[1] == 'specs') specs else add_specs_class(specs),
+    specs = if (inherits(specs, 'specs')) specs else add_specs_class(specs),
     data = data,
     data_daily = data_daily,
     pkg_version = pkg_version,

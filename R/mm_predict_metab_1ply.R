@@ -104,8 +104,8 @@ mm_predict_metab_1ply <- function(
               t = t,
               DO.mod.t = data_ply$DO.mod
             )),
-            lower = NA, # could use delta method to derive CIs here
-            upper = NA
+            lower = NA_real_, # could use delta method to derive CIs here
+            upper = NA_real_
           )
         },
         error = function(e) NA

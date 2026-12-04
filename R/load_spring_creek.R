@@ -27,13 +27,12 @@ load_spring_creek <- function(attach.units = deprecated()) {
     "spring14.csv",
     package = "streamMetabolizer"
   ) # data from Spring Creek, Laramie, WY
-  time <- utc.time <- oxy <- temp <- solar.time <- app.solar.time <- ".dplyr.var"
   spring <- read_csv(file.name, show_col_types = FALSE) |>
     transmute(
-      utc.time = as.POSIXct(time, origin = "1970-01-01", tz = "UTC"),
-      local.time = with_tz(utc.time, "America/Denver"),
-      DO.obs = oxy,
-      temp.water = temp
+      utc.time = as.POSIXct(.data$time, origin = "1970-01-01", tz = "UTC"),
+      local.time = with_tz(.data$utc.time, "America/Denver"),
+      DO.obs = .data$oxy,
+      temp.water = .data$temp
     ) |>
     mutate(
       DO.sat = calc_DO_sat(
@@ -42,17 +41,17 @@ load_spring_creek <- function(attach.units = deprecated()) {
       ),
       depth = 0.18,
       solar.time = convert_UTC_to_solartime(
-        utc.time,
+        .data$utc.time,
         longitude = -105.6,
         time.type = 'mean solar'
       ),
       app.solar.time = convert_UTC_to_solartime(
-        utc.time,
+        .data$utc.time,
         longitude = -105.6,
         time.type = 'apparent solar'
       ),
       light = convert_SW_to_PAR(calc_solar_insolation(
-        app.solar.time = app.solar.time,
+        app.solar.time = .data$app.solar.time,
         latitude = 41.33,
         max.insolation = convert_PAR_to_SW(2326)
       ))

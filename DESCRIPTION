@@ -37,6 +37,7 @@ Imports:
     deSolve,
     dplyr (>= 1.1.0),
     ggplot2,
+    graphics,
     LakeMetabolizer (>= 1.4.1),
     lifecycle,
     lubridate,
@@ -47,10 +48,12 @@ Imports:
     rlang,
     stats,
     tibble (>= 3.0.0),
-    tidyr (>= 1.0.0)
+    tidyr (>= 1.0.0),
+    utils
 Suggests:
     bayesplot,
     BH,
+    callr,
     chron,
     cmdstanr,
     dygraphs,
@@ -58,6 +61,7 @@ Suggests:
     gridExtra,
     knitr,
     microbenchmark,
+    pak,
     posterior,
     quarto,
     Rcpp,

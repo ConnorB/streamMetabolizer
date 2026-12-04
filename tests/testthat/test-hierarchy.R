@@ -425,8 +425,6 @@ manual_tests <- function() {
     )
   mma <- metab(sp, data = dat)
   get_fitting_time(mma) # 877 sec
-  #mms <- replace(sp, 'split_dates', TRUE) |> metab(data=dat)
-  #get_fitting_time(mms) # 73 sec
 
   mn <- mm_name(
     "bayes",
@@ -436,12 +434,10 @@ manual_tests <- function() {
     deficit_src = "DO_mod",
     engine = "stan"
   )
-  ms <- specs(mn, burnin_steps = 300, saved_steps = 200, split_dates = FALSE)
-  fitone <- metab_bayes(specs = replace(ms, 'split_dates', TRUE), vfrenchmedium) # one day at a time
-  get_fitting_time(fitone) # 126 sec
+  ms <- specs(mn, burnin_steps = 300, saved_steps = 200)
   fitall <- metab_bayes(
     vfrenchmedium,
-    specs = replace(ms, 'split_dates', FALSE)
+    specs = ms
   ) # all three days at once
   get_fitting_time(fitall) # 87 sec
 
@@ -466,7 +462,7 @@ manual_tests <- function() {
   # saved=1000)! also didn't converge (1.9 < Rhat < 18.3 for all params)
   fitall <- metab_bayes(
     vfrenchmedium,
-    specs = replace(ms, 'split_dates', FALSE)
+    specs = ms
   )
   get_fitting_time(fitall)
   # after switching to gammas for the sigmas, 2149 secs (0.6 hr) for 1000
@@ -493,7 +489,7 @@ manual_tests <- function() {
   system.time({
     fitall <- metab_bayes(
       vfrenchmedium,
-      specs = replace(ms, 'split_dates', FALSE)
+      specs = ms
     )
   })
   get_fitting_time(fitall) #

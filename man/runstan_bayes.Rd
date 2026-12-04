@@ -9,7 +9,6 @@ runstan_bayes(
   model_path,
   model_name,
   params_out,
-  split_dates,
   keep_mcmc = FALSE,
   n_chains = 4,
   n_cores = 4,

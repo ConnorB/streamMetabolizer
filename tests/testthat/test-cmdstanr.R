@@ -161,7 +161,6 @@ test_that('CmdStan summaries honor params_out while retained fits keep draws', {
       model_path = stan_file,
       model_name = 'b_np_oi_tr_plrckm.stan',
       params_out = 'err_obs_iid_sigma',
-      split_dates = FALSE,
       keep_mcmc = TRUE,
       n_chains = 2,
       n_cores = 2,

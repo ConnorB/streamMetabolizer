@@ -253,67 +253,24 @@ manual_test1 <- function() {
     rstan::traceplot(get_mcmc(mm), pars = 'GPP_daily')
   })
 
-  # sp() applies to next two test_that calls
-  sp <- function(split_dates) {
-    replace(
-      specs(
-        mm_name('bayes', err_proc_iid = FALSE),
-        n_cores = 3,
-        n_chains = 3,
-        burnin_steps = 300,
-        saved_steps = 200,
-        verbose = FALSE
-      ),
-      'split_dates',
-      split_dates
+  sp <- function() {
+    specs(
+      mm_name('bayes', err_proc_iid = FALSE),
+      n_cores = 3,
+      n_chains = 3,
+      burnin_steps = 300,
+      saved_steps = 200,
+      verbose = FALSE
     )
   }
 
-  manual_test_that("error-free models can be run with split or combined dates", {
-    dat <- data_metab('1', res = '30')
-    nosplit <- metab(sp(split_dates = FALSE), dat)
-    split <- metab(sp(split_dates = TRUE), dat)
-    # expect the same fitted parameter dimensions and similar estimates by either method
-    expect_equal(dim(get_params(nosplit)), dim(get_params(split)))
-    expect_lt(
-      max(abs(
-        get_params(nosplit)[c('GPP.daily', 'ER.daily', 'K600.daily')] /
-          get_params(split)[c('GPP.daily', 'ER.daily', 'K600.daily')] -
-          1
-      )),
-      0.2
-    )
-
-    dat <- data_metab('3', res = '30')
-    nosplit <- metab(sp(split_dates = FALSE), dat)
-    split <- metab(sp(split_dates = TRUE), dat)
-    # expect the same fitted parameter dimensions and similar estimates by either method
-    expect_equal(dim(get_params(nosplit)), dim(get_params(split)))
-    expect_lt(
-      max(abs(
-        get_params(nosplit)[c('GPP.daily', 'ER.daily', 'K600.daily')] /
-          get_params(split)[c('GPP.daily', 'ER.daily', 'K600.daily')] -
-          1
-      )),
-      0.2
-    )
-  })
-
   manual_test_that("error and warning messages are printed with the mm object if present", {
     dat <- data_metab('1', res = '30', flaws = c('missing start'))
-    expect_output(
-      print(metab(sp(FALSE), dat)),
-      "data don't start when expected"
-    )
-    expect_output(print(metab(sp(TRUE), dat)), "data don't start when expected")
+    expect_output(print(metab(sp(), dat)), "data don't start when expected")
 
     dat <- data_metab('3', res = '30', flaws = c('missing middle'))
     expect_equal(
-      get_params(metab(sp(FALSE), dat))$errors,
-      c('', 'uneven timesteps', '')
-    )
-    expect_equal(
-      get_params(metab(sp(TRUE), dat))$errors,
+      get_params(metab(sp(), dat))$errors,
       c('', 'uneven timesteps', '')
     )
   })

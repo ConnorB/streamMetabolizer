@@ -88,7 +88,7 @@ transformed parameters {
       ) .* (timestep ./ (2.0 + KO2_inst[i+1] * timestep));
     for(j in 1:d) {
       DO_mod_partial_sigma[i+1,j] = err_proc_iid_sigma *
-        sqrt(pow(depth[i,j], -2) + pow(depth[i+1,j], -2)) .*
+        sqrt(inv_square(depth[i,j]) + inv_square(depth[i+1,j])) .*
         (timestep / (2.0 + KO2_inst[i+1,j] * timestep));
     }
   }

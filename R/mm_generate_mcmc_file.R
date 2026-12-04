@@ -843,7 +843,7 @@ mm_generate_mcmc_file <- function(
                     s('timestep ./ depth[i,j]')
                   ),
                   'trapezoid' = indent(
-                    'sqrt(pow(depth[i,j], -2) + pow(depth[i+1,j], -2)) .*',
+                    'sqrt(inv_square(depth[i,j]) + inv_square(depth[i+1,j])) .*',
                     switch(
                       deficit_src,
                       'DO_obs' = s('(timestep / 2.0)'),

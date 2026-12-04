@@ -37,7 +37,6 @@ metab_inputs <- function(
       ))
       invisible(NULL)
     } else {
-      . <- 'dplyr.var'
       units <- unname(mm_data_units()[names(eg)])
       units[is.na(units)] <- ""
       tibble::tibble(

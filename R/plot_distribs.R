@@ -62,7 +62,7 @@ plot_distribs <- function(
   plot_prior_rescaled <- FALSE
 
   style <- match.arg(style)
-  if (!class(dist_data)[1] %in% c('specs', 'metab_bayes')) {
+  if (!inherits(dist_data, c('specs', 'metab_bayes'))) {
     .cli_abort(
       "{.arg dist_data} must be a {.cls specs} or {.cls metab_bayes} object, not {.obj_type_friendly {dist_data}}."
     )
@@ -126,7 +126,6 @@ plot_distribs <- function(
 
   # create a data.frame illustrating the prior distribution
   indexed_prior <- FALSE # the usual case
-  . <- '.dplyr.var'
   densdf <- switch(
     distrib,
     beta = {
@@ -248,7 +247,7 @@ plot_distribs <- function(
   }
 
   # if available, augment the data.frame with data illustrating the posterior
-  plot_posterior <- class(dist_data)[1] == 'metab_bayes' &&
+  plot_posterior <- inherits(dist_data, 'metab_bayes') &&
     !is.null(get_mcmc(dist_data))
   if (plot_posterior) {
     mc <- get_mcmc(dist_data)
@@ -352,19 +351,22 @@ plot_distribs <- function(
         values_from = y
       )
       if (plot_prior_rescaled || plot_posterior) {
-        prior <- prior_rescaled <- posterior <- '.dplyr.var'
         dydensdf <- dydensdf |>
           arrange(x) |>
-          mutate(prior = approx(x = x, y = prior, xout = x)$y)
+          mutate(prior = approx(x = x, y = .data$prior, xout = x)$y)
         if (plot_prior_rescaled) {
           dydensdf <- dydensdf |>
             mutate(
-              prior_rescaled = approx(x = x, y = prior_rescaled, xout = x)$y
+              prior_rescaled = approx(
+                x = x,
+                y = .data$prior_rescaled,
+                xout = x
+              )$y
             )
         }
         if (plot_posterior) {
           dydensdf <- dydensdf |>
-            mutate(posterior = approx(x = x, y = posterior, xout = x)$y)
+            mutate(posterior = approx(x = x, y = .data$posterior, xout = x)$y)
         }
       }
       d <- dygraphs::dygraph(dydensdf, main = ptitle) |>

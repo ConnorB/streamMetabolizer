@@ -38,14 +38,11 @@ load_french_creek_std <- function(attach.units = deprecated()) {
   ) # L10 data from French Creek, Hotchkiss and Hall, In press, Ecology
   french <- read.csv(file.name)
 
-  oxy <- temp <- station <- solar.time <- '.dplyr.var'
-
-  # subset to 'low' site, remove NA oxys (1658) and remaining duplicates (n=1),  and ensure order by date
+  # subset to 'low' site, remove NA oxys (1658) and remaining duplicates (n=1)
   french <- french |>
-    filter(station == 'low') |> # subset to data from only one station (also, low has the cleanest data) (already subset in extdata)
-    filter(!is.na(oxy)) |>
-    distinct() |>
-    arrange(solar.time)
+    filter(.data$station == 'low') |> # subset to data from only one station (also, low has the cleanest data) (already subset in extdata)
+    filter(!is.na(.data$oxy)) |>
+    distinct()
 
   # datetime
   if (!requireNamespace("chron", quietly = TRUE)) {
@@ -143,15 +140,14 @@ load_french_creek_std <- function(attach.units = deprecated()) {
   ) # L142
 
   # return w/ columns needed by streamMetabolzier
-  oxy <- temp <- light <- ".dplyr.var"
   french <- dplyr::select(
     french,
-    solar.time,
-    DO.obs = oxy,
-    DO.sat,
-    depth,
-    temp.water = temp,
-    light = light
+    "solar.time",
+    DO.obs = "oxy",
+    "DO.sat",
+    "depth",
+    temp.water = "temp",
+    "light"
   )
 }
 

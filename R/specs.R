@@ -14,8 +14,8 @@
 #'
 #' @section Relevant arguments:
 #'
-#' * `metab_bayes`: Always relevant: `model_name`, `engine`, `split_dates`,
-#'   `keep_mcmcs`, `keep_mcmc_data`, `day_start`, `day_end`, `day_tests`,
+#' * `metab_bayes`: Always relevant: `model_name`, `engine`, `keep_mcmcs`,
+#'   `keep_mcmc_data`, `day_start`, `day_end`, `day_tests`,
 #'   `ER_daily_mu`, `ER_daily_sigma`, `params_in`, `params_out`, `n_chains`,
 #'   `n_cores`, `burnin_steps`, `saved_steps`, `thin_steps`, and `verbose`. The
 #'   need for other arguments depends on `mm_parse_name(model_name)`:
@@ -124,20 +124,12 @@
 #'   must have a numeric (non-NA) value, as this will be used to estimate K600
 #'   for those dates. See the MLE Initial Values section under Details.
 #'
-#' @param split_dates Logical indicating whether the data should be split into
-#'   daily chunks first (TRUE) or processed within one big model (FALSE). If
-#'   valid days differ in their timestep length, split_dates will need to be
-#'   TRUE; otherwise, FALSE is generally more efficient. FALSE is also the only
-#'   appropriate solution for a hierarchical model that pools information on
-#'   error, K600, etc. across days.
-#' @param keep_mcmcs TRUE, FALSE, or (for nopool models) a vector of dates
-#'   (coerced with as.Date if character, etc.) indicating whether to keep all of
-#'   the mcmc model objects (TRUE), none of them (FALSE), or specific dates. The
-#'   default is TRUE because these objects often need inspecting.
-#' @param keep_mcmc_data FALSE, TRUE, or (for nopool models) a vector of dates
-#'   (coerced with as.Date if character, etc.) indicating whether to keep all of
-#'   the mcmc model objects (TRUE), none of them (FALSE), or specific dates. The
-#'   default is FALSE because these objects can be very large.
+#' @param split_dates `r lifecycle::badge("deprecated")` Bayesian models now
+#'   always fit all valid days in one model.
+#' @param keep_mcmcs Logical indicating whether to keep the MCMC model object.
+#'   The default is TRUE because these objects often need inspecting.
+#' @param keep_mcmc_data Logical indicating whether to keep the data passed to
+#'   the MCMC model. These objects can be very large.
 #'
 #' @param GPP_daily_mu The mean of a dnorm distribution for GPP_daily, the daily
 #'   rate of gross primary production.
@@ -378,7 +370,7 @@ specs <- function(
   ## Bayes
 
   # model setup
-  split_dates,
+  split_dates = deprecated(),
   keep_mcmcs = TRUE,
   keep_mcmc_data = TRUE,
 
@@ -527,10 +519,23 @@ specs <- function(
   # parse the model_name
   features <- mm_parse_name(model_name, expand = TRUE)
 
+  if (lifecycle::is_present(split_dates)) {
+    if (isTRUE(split_dates)) {
+      lifecycle::deprecate_stop(
+        "0.13.0",
+        "specs(split_dates)",
+        details = "Bayesian models now always fit all valid days in one model."
+      )
+    }
+    lifecycle::deprecate_warn("0.13.0", "specs(split_dates)")
+  }
+  rm(split_dates)
+
   # collect info about the arguments
   required <- 'model_name'
   all_possible <- names(formals(specs))
-  not_missing <- names(as.list(match.call())[-1]) # the arguments that were given explicitly
+  not_missing <- names(as.list(match.call())[-1]) |> # the arguments that were given explicitly
+    setdiff('split_dates')
   yes_missing <- all_possible[!(all_possible %in% not_missing)]
   prefer_missing <- setdiff(
     all_possible[sapply(formals(specs), is.symbol)],
@@ -637,7 +642,6 @@ specs <- function(
         # model setup
         'model_name',
         'engine',
-        'split_dates',
         'keep_mcmcs',
         'keep_mcmc_data',
 
@@ -669,18 +673,6 @@ specs <- function(
       # compute some arguments
       if ('engine' %in% yes_missing) {
         all_specs$engine <- features$engine
-      }
-      if ('split_dates' %in% yes_missing) {
-        all_specs$split_dates <- switch(
-          features$pool_K600_type,
-          'none' = FALSE, # pretty sure FALSE is faster. also allows hierarchical error terms
-          'normal' = ,
-          'linear' = ,
-          'binned' = FALSE,
-          .cli_abort(
-            "Unknown {.code pool_K600_type}: {.val {features$pool_K600_type}}."
-          )
-        )
       }
       if (features$pool_K600_type == 'binned') {
         # defaults are for linear pool_K600 & need adjustment for binned method
@@ -758,7 +750,6 @@ specs <- function(
     },
     'mle' = {
       # determine which init values will be needed
-      . <- '.dplyr.var'
       init.needs <- paste0('init.', get_param_names(model_name)$required)
 
       # list all needed arguments

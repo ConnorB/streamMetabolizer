@@ -29,7 +29,7 @@ convert_UTC_to_localtime <- function(
 ) {
   # format checking
   time.type <- match.arg(time.type)
-  if (class(date.time)[1] != "POSIXct") {
+  if (!inherits(date.time, "POSIXct")) {
     .cli_abort("{.arg date.time} must be a {.cls POSIXct} vector.")
   }
   if (!(tz(date.time) %in% c("GMT", "Etc/GMT-0", "Etc/GMT+0", "UTC"))) {

@@ -57,8 +57,6 @@ calc_light_merged <- function(
     unitted_deprecate_warn("calc_light_merged(attach.units)")
   }
 
-  . <- is.mod <- obs <- mod <- resid.abs.int <- resid.prop.int <- merged <- '.dplyr.var'
-
   # set smart default for max.PAR to make the ts pretty
   if (is.na(max.PAR)) {
     # figure out what & when the max insolation is in the input data
@@ -83,8 +81,8 @@ calc_light_merged <- function(
     full_join(rename(PAR.obs, obs = light), by = join_by(solar.time)) |>
     arrange(solar.time) |>
     mutate(
-      is.mod = ifelse(is.na(is.mod), FALSE, is.mod),
-      is.obs = !is.na(obs)
+      is.mod = ifelse(is.na(.data$is.mod), FALSE, .data$is.mod),
+      is.obs = !is.na(.data$obs)
     )
 
   # if requested, remove rows with no supporting observations nearby in time
@@ -123,8 +121,8 @@ calc_light_merged <- function(
   PAR.merged <- PAR.merged |>
     mutate(
       mod = calc_light(solar.time, latitude, longitude, max.PAR),
-      resid.abs = obs - mod,
-      resid.prop = ifelse(mod == 0, NA, obs / mod)
+      resid.abs = .data$obs - .data$mod,
+      resid.prop = ifelse(.data$mod == 0, NA, .data$obs / .data$mod)
     )
 
   # interpolate the residuals to match up with every modeled light value. pipes
@@ -147,16 +145,16 @@ calc_light_merged <- function(
   PAR.merged <- PAR.merged |>
     mutate(
       merged = ifelse(
-        resid.prop.int <= 1,
-        mod * resid.prop.int,
-        pmax(0, mod + resid.abs.int)
+        .data$resid.prop.int <= 1,
+        .data$mod * .data$resid.prop.int,
+        pmax(0, .data$mod + .data$resid.abs.int)
       )
     )
 
   # collect just the rows and cols we want
   PAR.merged <- PAR.merged |>
-    subset(is.mod) |>
-    select(solar.time, light = merged)
+    filter(.data$is.mod) |>
+    select(solar.time, light = "merged")
 
   # return
   PAR.merged

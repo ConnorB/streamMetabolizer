@@ -54,7 +54,6 @@ plot_DO_preds <- function(
     )
   )
 
-  DO.obs <- DO.pure <- DO.mod <- DO.sat <- '.dplyr.var'
   DO_preds_conc <- mutate(
     DO_preds,
     as = 'conc',
@@ -63,9 +62,9 @@ plot_DO_preds <- function(
     col.pure = params$colors$conc[1],
     col.mod = params$colors$conc[2],
     col.obs = params$colors$conc[3],
-    pure = if (exists('DO.pure', DO_preds)) DO.pure else NA,
-    mod = DO.mod,
-    obs = DO.obs
+    pure = if (exists('DO.pure', DO_preds)) .data$DO.pure else NA,
+    mod = .data$DO.mod,
+    obs = .data$DO.obs
   )
   DO_preds_pctsat <- mutate(
     DO_preds,
@@ -75,9 +74,13 @@ plot_DO_preds <- function(
     col.pure = params$colors$pctsat[1],
     col.mod = params$colors$pctsat[2],
     col.obs = params$colors$pctsat[3],
-    pure = if (exists('DO.pure', DO_preds)) 100 * DO.pure / DO.sat else NA,
-    mod = 100 * DO.mod / DO.sat,
-    obs = 100 * DO.obs / DO.sat
+    pure = if (exists('DO.pure', DO_preds)) {
+      100 * .data$DO.pure / .data$DO.sat
+    } else {
+      NA
+    },
+    mod = 100 * .data$DO.mod / .data$DO.sat,
+    obs = 100 * .data$DO.obs / .data$DO.sat
   )
   DO_preds_ddodt <-
     mutate(
@@ -100,16 +103,15 @@ plot_DO_preds <- function(
         as.numeric(diff(DO_preds$solar.time), units = "days")
     ) |>
     mutate(
-      pure = ifelse(diff(DO_preds$date) == 0, pure, NA),
-      mod = ifelse(diff(DO_preds$date) == 0, mod, NA),
-      obs = ifelse(diff(DO_preds$date) == 0, obs, NA)
+      pure = ifelse(diff(DO_preds$date) == 0, .data$pure, NA),
+      mod = ifelse(diff(DO_preds$date) == 0, .data$mod, NA),
+      obs = ifelse(diff(DO_preds$date) == 0, .data$obs, NA)
     )
 
-  var <- '.dplyr.var'
   DO_preds_all <- bind_rows(DO_preds_conc, DO_preds_pctsat, DO_preds_ddodt) |>
     mutate(
       var = ordered(
-        var,
+        .data$var,
         c(conc = 'DO (mg/L)', pctsat = 'DO (% sat)', ddodt = 'dDO/dt (mg/L/d)')[
           y_var
         ]
@@ -128,84 +130,39 @@ plot_DO_preds <- function(
         )
       }
 
-      . <- solar.time <- pure <- mod <- date <- col.pure <- col.mod <- col.obs <- obs <- '.ggplot.var'
       preds_ggplot <- DO_preds_all |>
-        filter(as %in% y_var)
-      if ('conc' %in% names(y_lim)) {
-        lim <- y_lim[['conc']][1]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'conc' | (pure >= lim & mod >= lim & obs >= lim)
-          )
-        }
-        lim <- y_lim[['conc']][2]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'conc' | (pure <= lim & mod <= lim & obs <= lim)
-          )
-        }
-      }
-      if ('pctsat' %in% names(y_lim)) {
-        lim <- y_lim[['pctsat']][1]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'pctsat' | (pure >= lim & mod >= lim & obs >= lim)
-          )
-        }
-        lim <- y_lim[['pctsat']][2]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'pctsat' | (pure <= lim & mod <= lim & obs <= lim)
-          )
-        }
-      }
-      if ('ddodt' %in% names(y_lim)) {
-        lim <- y_lim[['ddodt']][1]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'ddodt' | (pure >= lim & mod >= lim & obs >= lim)
-          )
-        }
-        lim <- y_lim[['ddodt']][2]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'ddodt' | (pure <= lim & mod <= lim & obs <= lim)
-          )
-        }
-      }
+        filter(.data$as %in% y_var) |>
+        filter_plot_y_lim(y_lim, c('pure', 'mod', 'obs'))
       g <- ggplot2::ggplot(
         preds_ggplot,
-        ggplot2::aes(x = solar.time, group = date)
+        ggplot2::aes(x = .data$solar.time, group = .data$date)
       )
       # optional (only applies to sim models): 'pure' lines
       if (!all(is.na(preds_ggplot$pure))) {
         g <- g +
           ggplot2::geom_line(
-            ggplot2::aes(y = pure, color = col.pure),
+            ggplot2::aes(y = .data$pure, color = .data$col.pure),
             linewidth = 0.8,
             na.rm = TRUE
           )
       }
       g +
         ggplot2::geom_point(
-          ggplot2::aes(y = obs, color = col.obs),
+          ggplot2::aes(y = .data$obs, color = .data$col.obs),
           alpha = 0.6,
           na.rm = TRUE
         ) +
         ggplot2::geom_line(
-          ggplot2::aes(y = mod, color = col.mod),
+          ggplot2::aes(y = .data$mod, color = .data$col.mod),
           linewidth = 0.8,
           na.rm = TRUE
         ) +
         ggplot2::scale_color_identity(guide = 'none') +
         ggplot2::theme_bw() +
-        ggplot2::facet_grid(var ~ ., scales = "free_y") +
+        ggplot2::facet_grid(
+          rows = ggplot2::vars(.data$var),
+          scales = "free_y"
+        ) +
         ggplot2::xlab(params$xlab) +
         ggplot2::ylab(params$ylab)
     },
@@ -227,23 +184,21 @@ plot_DO_preds <- function(
         )
       }
 
-      . <- '.dplyr.var'
       preds_xts <- DO_preds_all |>
-        filter(as %in% y_var) |>
-        arrange(solar.time) |>
+        filter(.data$as %in% y_var) |>
+        arrange(.data$solar.time) |>
         append_plot_gaps()
 
       prep_dygraph <- function(y_var) {
-        . <- solar.time <- pure <- mod <- obs <- '.dplyr.var'
         prepped <- preds_xts |>
-          filter(as == y_var) |>
-          select(pure, mod, obs, solar.time) |>
+          filter(.data$as == y_var) |>
+          select("pure", "mod", "obs", "solar.time") |>
           mutate(
-            solar.time = lubridate::force_tz(solar.time, Sys.getenv("TZ"))
+            solar.time = lubridate::force_tz(.data$solar.time, Sys.getenv("TZ"))
           ) |> # dygraphs makes some funky tz assumptions. this seems to help.
           (\(x) {
             xts::xts(
-              x = select(x, -solar.time),
+              x = select(x, -"solar.time"),
               order.by = x$solar.time,
               unique = FALSE,
               tzone = Sys.getenv("TZ")
@@ -261,7 +216,7 @@ plot_DO_preds <- function(
         )
       }
       y_var_long <- preds_xts |>
-        filter(as == y_var) |>
+        filter(.data$as == y_var) |>
         slice(1) |>
         (\(x) x[['var']])() |>
         as.character()
@@ -328,4 +283,21 @@ append_plot_gaps <- function(data) {
       },
       .by = date
     )
+}
+
+# Drop rows of each `y_lim` variable whose non-missing values in `cols` fall
+# outside that variable's limits. An NA limit leaves that side unbounded.
+filter_plot_y_lim <- function(preds, y_lim, cols) {
+  for (y_var in names(y_lim)) {
+    lim <- y_lim[[y_var]]
+    in_range <- rep(TRUE, nrow(preds))
+    for (col in cols) {
+      x <- preds[[col]]
+      in_range <- in_range &
+        (is.na(x) |
+          ((is.na(lim[1]) | x >= lim[1]) & (is.na(lim[2]) | x <= lim[2])))
+    }
+    preds <- preds[preds$as != y_var | in_range, ]
+  }
+  preds
 }

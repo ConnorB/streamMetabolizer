@@ -185,14 +185,13 @@ mm_model_by_ply <- function(
   # This function speeds things up in both of the next two loops. 'runs' refers
   # to sequential runs of values in date.group that have the same value.
   get_runs <- function(date.group) {
-    values <- start <- end <- '.dplyr.var'
     replace(date.group, is.na(date.group), '') |>
       rle() |>
       unclass() |>
       as_tibble() |>
-      mutate(end = cumsum(lengths), start = c(1, 1 + end[-n()])) |>
-      filter(values != '') |>
-      select(date = values, start, end)
+      mutate(end = cumsum(lengths), start = c(1, 1 + .data$end[-n()])) |>
+      filter(.data$values != '') |>
+      select(date = "values", "start", "end")
   }
   # Determine which rows go with which date, and label dates as either odd or
   # even (no relation to the actual value of the date)
@@ -270,9 +269,8 @@ mm_model_by_ply <- function(
       filter(date %in% unique.dates) |>
       arrange(date) |>
       mutate(date = as.Date(date, tz = tz(data$solar.time)))
-    hour <- odd.date.group <- even.date.group <- '.dplyr.var'
     data_plys <- data.plys |>
-      select(-date, -hour, -odd.date.group, -even.date.group)
+      select(-c("date", "hour", "odd.date.group", "even.date.group"))
     out_list <- lapply(seq_along(runs$date), function(dt) {
       # pick out the inst & daily plys for this date
       run <- runs[dt, ]

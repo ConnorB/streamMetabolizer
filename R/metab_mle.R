@@ -156,7 +156,6 @@ mle_1ply <- function(
     # K600 this is NULL (fit by MLE)
     init.vals <- unlist(specs[grepl('^init.', names(specs))])
     K600 <- NULL
-    . <- '.dplyr.var'
     if (!is.null(data_daily_ply)) {
       daily.inits <- names(init.vals) |>
         (\(x) x[x %in% names(data_daily_ply)])()
@@ -170,7 +169,7 @@ mle_1ply <- function(
             )
           )
         }
-        if (exists('K600', data_daily_ply)) {
+        if ('K600.daily' %in% names(data_daily_ply)) {
           warn_strs <- c(
             warn_strs,
             "nrow(data_daily)==0 so fitting K600 by MLE"
@@ -325,7 +324,6 @@ mle_1ply <- function(
       as.list() |>
       as.data.frame() |>
       setNames(valstat.names)
-    code <- '.dplyr.var'
     goodness.cols <- as.data.frame(mle.1d[goodness.names]) |>
       # code interpretations are from the Value section of the ?nlm page
       mutate(
@@ -335,7 +333,7 @@ mle_1ply <- function(
           'last global step failed to locate a point lower than estimate. Either estimate is an approximate local minimum of the function or steptol is too small',
           'iteration limit exceeded',
           'maximum step size stepmax exceeded five consecutive times. Either the function is unbounded below, becomes asymptotic to a finite value from above in some direction or stepmax is too small'
-        )[code]
+        )[.data$code]
       )
     if (goodness.cols$code > 2) {
       warn_strs <- c(warn_strs, goodness.cols$code.str)

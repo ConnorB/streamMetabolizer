@@ -29,17 +29,14 @@ load_french_creek <- function(attach.units = deprecated()) {
   ) # data from French Creek, Hotchkiss and Hall, In press, Ecology
   french <- read_csv(file.name, show_col_types = FALSE)
 
-  . <- oxy <- temp <- station <- solar.time <- '.dplyr.var'
-
-  # subset to 'low' site, remove NA oxys (1658) and remaining duplicates (n=1),  and ensure order by date
+  # subset to 'low' site, remove NA oxys (1658) and remaining duplicates (n=1)
   french <- french |>
-    filter(station == 'low') |> # subset to data from only one station (also, low has the cleanest data) (already subset in extdata)
-    filter(!is.na(oxy)) |>
-    distinct() |>
-    arrange(solar.time)
+    filter(.data$station == 'low') |> # subset to data from only one station (also, low has the cleanest data) (already subset in extdata)
+    filter(!is.na(.data$oxy)) |>
+    distinct()
 
   # rename DO.obs, temp.water
-  french <- rename(french, DO.obs = oxy, temp.water = temp)
+  french <- rename(french, DO.obs = "oxy", temp.water = "temp")
 
   # datetime
   tz_french <- lubridate::tz(convert_UTC_to_localtime(

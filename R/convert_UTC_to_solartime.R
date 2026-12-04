@@ -30,7 +30,7 @@ convert_UTC_to_solartime <- function(
   time.type <- match.arg(time.type)
 
   # format checking
-  if (class(date.time)[1] != "POSIXct") {
+  if (!inherits(date.time, "POSIXct")) {
     .cli_abort("{.arg date.time} must be a {.cls POSIXct} vector.")
   }
   if (!(tz(date.time) %in% c("GMT", "Etc/GMT-0", "Etc/GMT+0", "UTC"))) {

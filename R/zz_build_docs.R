@@ -41,7 +41,6 @@ zz_tabular <- function(df, bold_headers = TRUE, code = FALSE, ...) {
     c(cols, list(sep = " \\tab ", collapse = "\\cr\n  "))
   )
 
-  . <- 'dplyr.var'
   paste(
     "\\tabular{",
     paste(col_align, collapse = ""),
@@ -64,7 +63,6 @@ zz_build_docs <- function() {
     dir.create('man-roxygen')
   }
 
-  . <- 'dplyr.var'
   doc_text <- c(
     "@rawRd",
     "\\section{Formatting \\code{data}}{",

@@ -39,6 +39,8 @@ test_that("metab_night predictions (predict_metab, predict_DO) make sense", {
   DO_preds <- predict_DO(mm)
   expect_lt(rmse_DO(DO_preds), 0.1)
   # plot_DO_preds(DO_preds)
+  expect_type(metab$GPP.lower, 'double')
+  expect_type(metab$GPP.upper, 'double')
 })
 
 test_that("day_tests=c('full_day','include_sunset') get handled appropriately", {

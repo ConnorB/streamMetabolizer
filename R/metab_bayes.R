@@ -183,112 +183,53 @@ metab_bayes <- function(
       stan_engine = specs$stan_engine
     )
 
-    # check the format of keep_mcmcs (more checks, below, are split_dates-specific)
-    if (is.logical(specs$keep_mcmcs)) {
-      if (length(specs$keep_mcmcs) != 1) {
-        .cli_abort("Logical {.code specs$keep_mcmcs} must have length 1.")
-      }
-    } else if (!specs$split_dates) {
-      .cli_abort(
-        "{.code specs$keep_mcmcs} must be a single logical value when {.code specs$split_dates} is {.val FALSE}."
-      )
+    # check the format of keep_mcmcs and keep_mcmc_data
+    if (!is.logical(specs$keep_mcmcs) || length(specs$keep_mcmcs) != 1) {
+      .cli_abort("{.code specs$keep_mcmcs} must be a single logical value.")
     }
-    if (is.logical(specs$keep_mcmc_data)) {
-      if (length(specs$keep_mcmc_data) != 1) {
-        .cli_abort("Logical {.code specs$keep_mcmc_data} must have length 1.")
-      }
-    } else if (!specs$split_dates) {
-      .cli_abort(
-        "{.code specs$keep_mcmc_data} must be a single logical value when {.code specs$split_dates} is {.val FALSE}."
-      )
+    if (
+      !is.logical(specs$keep_mcmc_data) || length(specs$keep_mcmc_data) != 1
+    ) {
+      .cli_abort("{.code specs$keep_mcmc_data} must be a single logical value.")
     }
 
-    # model the data. create outputs bayes_all (a data.frame) and bayes_mcmc (an
-    # MCMC object from Stan)
-    if (specs$split_dates) {
-      if (!is.logical(specs$keep_mcmcs)) {
-        specs$keep_mcmcs <- as.Date(specs$keep_mcmcs)
-      }
-      if (!is.logical(specs$keep_mcmc_data)) {
-        specs$keep_mcmc_data <- as.Date(specs$keep_mcmc_data)
-      }
-      # one day at a time, splitting into overlapping ~24-hr 'plys' for each date
-      bayes_daily <- mm_model_by_ply(
-        bayes_1ply,
-        data = data,
-        data_daily = data_daily, # for mm_model_by_ply
-        day_start = specs$day_start,
-        day_end = specs$day_end,
-        day_tests = specs$day_tests,
-        required_timestep = specs$required_timestep, # for mm_model_by_ply
-        specs = specs
-      ) # for bayes_1ply
-      # if we saved the modeling object(s) in the df, pull them out now
-      extract_object_list <- function(col) {
-        # has side effects on bayes_daily!
-        if (col %in% names(bayes_daily)) {
-          val <- bayes_daily[[col]]
-          names(val) <- bayes_daily$date
-          bayes_daily[[col]] <<- NULL
-          val
-        } else {
-          NULL
-        }
-      }
-      . <- '.dplyr.var'
-      compile_log <- extract_object_list('compile_log') |>
-        (\(x) x[!vapply(x, is.null, logical(1))])() |>
-        (\(x) if (!is.null(x)) setNames(x, 'Compilation') else x)()
-      log <- extract_object_list('log') |>
-        (\(x) setNames(x, paste0('MCMC_', names(x))))()
-      bayes_log <- c(compile_log, log)
-      bayes_compile_time <- bayes_all_list[['compile_time']]
-      bayes_mcmc <- extract_object_list('mcmcfit')
-      bayes_mcmc_data <- extract_object_list('mcmc_data')
-      bayes_all <- list(daily = bayes_daily)
-      if (
-        nrow(bayes_all$daily) == 0 || length(which(bayes_daily$valid_day)) == 0
-      ) {
-        bayes_all$errors <- c(bayes_all$errors, "no valid days of data")
-      }
-    } else if (!specs$split_dates) {
-      # all days at a time, after first filtering out bad days
-      filtered <- mm_filter_valid_days(
-        data,
-        data_daily,
-        day_start = specs$day_start,
-        day_end = specs$day_end,
-        day_tests = specs$day_tests,
-        required_timestep = specs$required_timestep
+    # model the data. create outputs bayes_all (a list of data.frames) and
+    # bayes_mcmc (an MCMC object from Stan)
+    # all days at a time, after first filtering out bad days
+    filtered <- mm_filter_valid_days(
+      data,
+      data_daily,
+      day_start = specs$day_start,
+      day_end = specs$day_end,
+      day_tests = specs$day_tests,
+      required_timestep = specs$required_timestep
+    )
+    if (
+      length(unique(filtered$data$date)) > 1 &&
+        (specs$day_end - specs$day_start) > 24
+    ) {
+      .cli_warn(
+        "For multi-day models, {.code day_end - day_start} should not exceed 24 hours."
       )
-      if (
-        length(unique(filtered$data$date)) > 1 &&
-          (specs$day_end - specs$day_start) > 24
-      ) {
-        .cli_warn(
-          "For multi-day models, {.code day_end - day_start} should not exceed 24 hours."
-        )
-      }
-      bayes_all_list <- bayes_allply(
-        data_all = filtered$data,
-        data_daily_all = filtered$data_daily,
-        removed = filtered$removed,
-        specs = specs
-      )
-      # if we saved the modeling object(s) in the list, pull them out now
-      . <- '.dplyr.var'
-      bayes_log <- bayes_all_list[c('compile_log', 'log')] |>
-        setNames(c('Compilation', 'MCMC_All_Days')) |>
-        (\(x) x[!vapply(x, is.null, logical(1))])()
-      bayes_compile_time <- bayes_all_list[['compile_time']]
-      bayes_mcmc <- bayes_all_list$mcmcfit
-      bayes_mcmc_data <- bayes_all_list$mcmc_data
-      # now a list of dfs, log, warnings, and errors
-      bayes_all <- bayes_all_list[
-        !(names(bayes_all_list) %in%
-          c('compile_log', 'compile_time', 'log', 'mcmcfit', 'mcmc_data'))
-      ]
     }
+    bayes_all_list <- bayes_allply(
+      data_all = filtered$data,
+      data_daily_all = filtered$data_daily,
+      removed = filtered$removed,
+      specs = specs
+    )
+    # if we saved the modeling object(s) in the list, pull them out now
+    bayes_log <- bayes_all_list[c('compile_log', 'log')] |>
+      setNames(c('Compilation', 'MCMC_All_Days')) |>
+      (\(x) x[!vapply(x, is.null, logical(1))])()
+    bayes_compile_time <- bayes_all_list[['compile_time']]
+    bayes_mcmc <- bayes_all_list$mcmcfit
+    bayes_mcmc_data <- bayes_all_list$mcmc_data
+    # now a list of dfs, log, warnings, and errors
+    bayes_all <- bayes_all_list[
+      !(names(bayes_all_list) %in%
+        c('compile_log', 'compile_time', 'log', 'mcmcfit', 'mcmc_data'))
+    ]
   })
 
   # Package and return results
@@ -339,112 +280,6 @@ metab_bayes <- function(
 
 
 #### helpers ####
-
-#' Make daily metabolism estimates from input parameters
-#'
-#' Called from metab_bayes().
-#'
-#' @inheritParams mm_model_by_ply_prototype
-#' @inheritParams metab
-#' @returns Data.frame of estimates and MCMC model diagnostics.
-#' @importFrom stats setNames
-#' @keywords internal
-bayes_1ply <- function(
-  data_ply,
-  data_daily_ply,
-  ply_date,
-  ply_validity,
-  ..., # inheritParams mm_model_by_ply_prototype
-  specs # inheritParams metab
-) {
-  # Provide ability to skip a poorly-formatted day for calculating
-  # metabolism, without breaking the whole loop. Just collect
-  # problems/errors as a list of strings and proceed. Also collect warnings.
-  stop_strs <- if (isTRUE(ply_validity)) character(0) else ply_validity
-  warn_strs <- character(0)
-
-  specs$keep_mcmc <- if (is.logical(specs$keep_mcmcs)) {
-    isTRUE(specs$keep_mcmcs)
-  } else {
-    isTRUE(ply_date %in% specs$keep_mcmcs)
-  }
-
-  # Calculate metabolism by Bayesian MCMC
-  data_list <- NULL # (in case it doesn't get assigned in the tryCatch)
-  if (length(stop_strs) == 0) {
-    bayes_1day <- withCallingHandlers(
-      tryCatch(
-        {
-          # first: try to run the bayes fitting function
-          data_list <- prepdata_bayes(
-            data = data_ply,
-            data_daily = data_daily_ply,
-            ply_date = ply_date,
-            specs = specs
-          )
-          do.call(runstan_bayes, c(list(data_list = data_list), specs))
-        },
-        error = function(err) {
-          # on error: give up, remembering error. dummy values provided below
-          stop_strs <<- c(stop_strs, err$message)
-          NA
-        }
-      ),
-      warning = function(war) {
-        # on warning: record the warning and run again
-        warn_strs <<- c(warn_strs, war$message)
-        invokeRestart("muffleWarning")
-      }
-    )
-  }
-
-  # stop_strs may have accumulated during prepdata_bayes() or runstan_bayes()
-  # calls. If failed, use dummy data to fill in the model output with NAs.
-  if (length(stop_strs) > 0) {
-    bayes_1day <- data.frame(
-      GPP_daily_2.5pct = NA,
-      GPP_daily_50pct = NA,
-      GPP_daily_97.5pct = NA,
-      ER_daily_2.5pct = NA,
-      ER_daily_50pct = NA,
-      ER_daily_97.5pct = NA,
-      K600_daily_2.5pct = NA,
-      K600_daily_50pct = NA,
-      K600_daily_97.5pct = NA
-    )
-  }
-
-  # package the results, data, warnings, and errors
-  outdf <- data.frame(
-    bayes_1day[!(names(bayes_1day) %in% c('mcmcfit', 'log', 'compile_log'))],
-    valid_day = isTRUE(ply_validity),
-    warnings = paste0(trimws(unique(warn_strs)), collapse = "; "),
-    errors = paste0(trimws(unique(stop_strs)), collapse = "; "),
-    stringsAsFactors = FALSE
-  ) |>
-    mutate(log = list(bayes_1day$log))
-
-  # attach the compile_log, mcmcfit, & mcmcdata if requested/available
-  if (exists('compile_log', bayes_1day)) {
-    outdf$compile_log <- list(bayes_1day$compile_log)
-  }
-  if (specs$keep_mcmc) {
-    outdf$mcmcfit <- bayes_1day$mcmcfit
-  }
-  keep_mcmc_dat <-
-    if (is.logical(specs$keep_mcmc_data)) {
-      isTRUE(specs$keep_mcmc_data)
-    } else {
-      isTRUE(ply_date %in% specs$keep_mcmc_data)
-    }
-  if (keep_mcmc_dat) {
-    outdf$mcmc_data <- list(data_list)
-  }
-
-  # return
-  outdf
-}
-
 
 #' Make daily metabolism estimates from input parameters using a hierarchical
 #' approach.
@@ -513,7 +348,7 @@ bayes_allply <- function(
     date_index = rep(seq_len(data_list$d), each = data_list$n),
     time_index = rep(seq_len(data_list$n), times = data_list$d)
   ) |>
-    left_join(date_df, by = join_by(date_index))
+    left_join(date_df, by = "date_index")
 
   # stop_strs may have accumulated during prepdata_bayes() or runstan_bayes()
   # calls. If failed, use dummy data to fill in the model output with NAs.
@@ -550,15 +385,14 @@ bayes_allply <- function(
     )
   } else {
     # match dates back to daily estimates, datetimes back to inst
-    date_index <- time_index <- index <- '.dplyr.var'
     bayes_allday$daily <- bayes_allday$daily |>
-      left_join(date_df, by = join_by(date_index)) |>
-      select(-date_index, -time_index, -index) |>
+      left_join(date_df, by = "date_index") |>
+      select(-c("date_index", "time_index", "index")) |>
       select(date, everything())
     if (!is.null(bayes_allday$inst)) {
       bayes_allday$inst <- bayes_allday$inst |>
-        left_join(datetime_df, by = join_by(date_index, time_index)) |>
-        select(-date_index, -time_index, -index) |>
+        left_join(datetime_df, by = c("date_index", "time_index")) |>
+        select(-c("date_index", "time_index", "index")) |>
         select(date, solar.time, everything())
     }
   }
@@ -574,12 +408,10 @@ bayes_allply <- function(
       bayes_allday$daily <- bayes_allday$daily |>
         full_join(
           mutate(removed, valid_day = FALSE, warnings = ''),
-          by = join_by(date, valid_day, warnings, errors)
+          by = c("date", "valid_day", "warnings", "errors")
         ) |>
         arrange(date)
     } else {
-      GPP_daily_mean <- ER_daily_mean <- K600_daily_mean <- GPP_daily_2.5pct <- GPP_daily_50pct <- GPP_daily_97.5pct <- ER_daily_2.5pct <- ER_daily_50pct <- ER_daily_97.5pct <-
-        K600_daily_2.5pct <- K600_daily_50pct <- K600_daily_97.5pct <- valid_day <- warnings <- errors <- '.dplyr.var'
       bayes_allday$daily <-
         mutate(
           removed,
@@ -599,22 +431,22 @@ bayes_allply <- function(
           warnings = ''
         ) |>
         select(
-          date,
-          GPP_daily_mean,
-          ER_daily_mean,
-          K600_daily_mean,
-          GPP_daily_2.5pct,
-          GPP_daily_50pct,
-          GPP_daily_97.5pct,
-          ER_daily_2.5pct,
-          ER_daily_50pct,
-          ER_daily_97.5pct,
-          K600_daily_2.5pct,
-          K600_daily_50pct,
-          K600_daily_97.5pct,
-          valid_day,
-          warnings,
-          errors
+          "date",
+          "GPP_daily_mean",
+          "ER_daily_mean",
+          "K600_daily_mean",
+          "GPP_daily_2.5pct",
+          "GPP_daily_50pct",
+          "GPP_daily_97.5pct",
+          "ER_daily_2.5pct",
+          "ER_daily_50pct",
+          "ER_daily_97.5pct",
+          "K600_daily_2.5pct",
+          "K600_daily_50pct",
+          "K600_daily_97.5pct",
+          "valid_day",
+          "warnings",
+          "errors"
         )
     }
   }
@@ -915,7 +747,6 @@ runstan_bayes <- function(
   model_path,
   model_name,
   params_out,
-  split_dates,
   keep_mcmc = FALSE,
   n_chains = 4,
   n_cores = 4,
@@ -1120,32 +951,14 @@ runstan_bayes <- function(
     }
   }
 
-  if (split_dates) {
-    names_params <- rep(
-      gsub("\\[1\\]", "", rownames(stan_mat)),
-      each = ncol(stan_mat)
-    )
-    names_stats <- rep(
-      gsub("%", "pct", colnames(stan_mat)),
-      times = nrow(stan_mat)
-    )
-    stan_out <- format_mcmc_mat_split(
-      stan_mat,
-      names_params,
-      names_stats,
-      keep_mcmc,
-      runstan_out
-    )
-  } else {
-    stan_out <- format_mcmc_mat_nosplit(
-      stan_mat,
-      data_list$d,
-      data_list$n,
-      model_name,
-      keep_mcmc,
-      runstan_out
-    )
-  }
+  stan_out <- format_mcmc_mat_nosplit(
+    stan_mat,
+    data_list$d,
+    data_list$n,
+    model_name,
+    keep_mcmc,
+    runstan_out
+  )
 
   if (stan_engine == 'rstan') {
     newlogfiles <- normalizePath(file.path(
@@ -1161,7 +974,9 @@ runstan_bayes <- function(
     stan_out,
     c(
       list(log = log),
-      if (exists('compile_log')) list(compile_log = compile_log),
+      if (exists('compile_log', inherits = FALSE)) {
+        list(compile_log = compile_log)
+      },
       list(compile_time = compile_time)
     )
   )
@@ -1421,43 +1236,6 @@ cache_dir_is_writable <- function(cache_dir) {
   dir.exists(cache_dir) && file.access(cache_dir, mode = 2) == 0
 }
 
-#' Format MCMC output into a one-row data frame
-#'
-#' For split_dates models. Formats output into a one-row data.frame for
-#' row-binding with other such data.frames
-#'
-#' @param mcmc_mat Matrix as extracted from Stan.
-#' @param names_params Character vector of the names of the parameters.
-#' @param names_stats Character vector of the names of the statistics.
-#' @inheritParams runstan_bayes
-#' @param runmcmc_out Fitted object from the selected Stan interface.
-#' @returns A one-row data frame with one column per parameter and statistic.
-#'   When requested, the `mcmcfit` list column holds the fit.
-#' @import dplyr
-#' @keywords internal
-format_mcmc_mat_split <- function(
-  mcmc_mat,
-  names_params,
-  names_stats,
-  keep_mcmc,
-  runmcmc_out
-) {
-  # format the matrix into a 1-row df
-  mcmc_out <- mcmc_mat |>
-    t() |>
-    c() |> # get a 1D vector of GPP_daily_mean, GPP_sd, ..., ER_daily_mean, ER_daily_sd, ... etc
-    t() |>
-    as.data.frame() |> # convert from 1D vector to 1-row data.frame
-    setNames(paste0(names_params, "_", names_stats))
-
-  # add the model object as a df column if requested
-  if (keep_mcmc) {
-    mcmc_out <- mutate(mcmc_out, mcmcfit = list(runmcmc_out))
-  }
-
-  mcmc_out
-}
-
 #' Format MCMC output into a list of data frames
 #'
 #' For multi-day or unsplit models. Formats output into a list of data.frames,
@@ -1547,10 +1325,6 @@ format_mcmc_mat_nosplit <- function(
     )
   )
 
-  # declare dplyr variables
-  stat <- val <- . <- rowname <- variable <- varstat <-
-    indexstr <- date_index <- time_index <- index <- '.dplyr_var'
-
   # determine which data.frames to create and which params to include in each
   var_table <- table(gsub("\\[[[:digit:]|,]+\\]", "", rownames(mcmc_mat)))
   par_dfs <- sapply(names(var_table), function(parname) {
@@ -1592,45 +1366,52 @@ format_mcmc_mat_nosplit <- function(
 
     tibble::as_tibble(mcmc_mat[dim_rows, , drop = FALSE]) |>
       mutate(rowname = rownames(mcmc_mat[dim_rows, , drop = FALSE])) |>
-      select(rowname, everything()) |>
+      select("rowname", everything()) |>
       tidyr::pivot_longer(
-        cols = -rowname,
+        cols = -all_of("rowname"),
         names_to = 'stat',
         values_to = 'val'
       ) |>
       mutate(
-        variable = gsub("\\[[[:digit:]|,]+\\]", "", rowname),
+        variable = gsub("\\[[[:digit:]|,]+\\]", "", .data$rowname),
         indexstr = if (1 %in% par_dims) {
           '1'
         } else {
-          sapply(strsplit(rowname, "\\[|\\]"), `[[`, 2)
+          sapply(strsplit(.data$rowname, "\\[|\\]"), `[[`, 2)
         },
         # parse/factorify the index for ordering
         index = if (
-          dfname %in% c('daily', 'inst') || any(grepl(',', indexstr))
+          dfname %in% c('daily', 'inst') || any(grepl(',', .data$indexstr))
         ) {
-          indexstr
+          .data$indexstr
         } else {
-          as.numeric(indexstr)
+          as.numeric(.data$indexstr)
         },
         date_index = if (dfname == 'daily') {
-          as.numeric(indexstr)
-        } else if (dfname == 'inst' || any(grepl(',', indexstr))) {
-          sapply(strsplit(indexstr, ','), function(ind) as.numeric(ind[2]))
+          as.numeric(.data$indexstr)
+        } else if (dfname == 'inst' || any(grepl(',', .data$indexstr))) {
+          sapply(strsplit(.data$indexstr, ','), function(ind) {
+            as.numeric(ind[2])
+          })
         } else {
           NA
         },
-        time_index = if (dfname == 'inst' || any(grepl(',', indexstr))) {
-          sapply(strsplit(indexstr, ','), function(ind) as.numeric(ind[1]))
+        time_index = if (dfname == 'inst' || any(grepl(',', .data$indexstr))) {
+          sapply(strsplit(.data$indexstr, ','), function(ind) {
+            as.numeric(ind[1])
+          })
         } else {
           NA
         },
         # determine the order of statistics for each variable (mean, se_mean, etc.)
-        varstat = ordered(paste0(variable, '_', stat), varstat_order)
+        varstat = ordered(
+          paste0(.data$variable, '_', .data$stat),
+          varstat_order
+        )
       ) |>
-      select(date_index, time_index, index, varstat, val) |>
-      arrange(date_index, time_index, index) |>
-      tidyr::pivot_wider(names_from = varstat, values_from = val)
+      select("date_index", "time_index", "index", "varstat", "val") |>
+      arrange(.data$date_index, .data$time_index, .data$index) |>
+      tidyr::pivot_wider(names_from = "varstat", values_from = "val")
   })
 
   # add the model object as a list item if requested
@@ -1797,13 +1578,12 @@ predict_metab.metab_bayes <- function(
   }
 
   # decide on the column names to pull and their new values. fit.names and metab.names should be parallel
-  Var1 <- Var2 <- '.dplyr.var'
   fit.names.metab <- expand.grid(
     c('50pct', '2.5pct', '97.5pct'),
     c('GPP', 'ER'),
     stringsAsFactors = FALSE
   ) |> #,'D'
-    select(Var2, Var1) |> # variables were in their expand.grid order; now reshuffle them into their paste order
+    select("Var2", "Var1") |> # variables were in their expand.grid order; now reshuffle them into their paste order
     apply(MARGIN = 1, FUN = function(row) {
       do.call(paste, c(as.list(row), list(sep = '_')))
     })
@@ -1812,7 +1592,7 @@ predict_metab.metab_bayes <- function(
     c('GPP_daily', 'ER_daily'),
     stringsAsFactors = FALSE
   ) |> #,'D'
-    select(Var2, Var1) |> # variables were in their expand.grid order; now reshuffle them into their paste order
+    select("Var2", "Var1") |> # variables were in their expand.grid order; now reshuffle them into their paste order
     apply(MARGIN = 1, FUN = function(row) {
       do.call(paste, c(as.list(row), list(sep = '_')))
     })
@@ -1821,7 +1601,7 @@ predict_metab.metab_bayes <- function(
     c('GPP', 'ER'),
     stringsAsFactors = FALSE
   ) |> #,'D'
-    select(Var2, Var1) |> # variables were in their expand.grid order; now reshuffle them into their paste order
+    select("Var2", "Var1") |> # variables were in their expand.grid order; now reshuffle them into their paste order
     apply(MARGIN = 1, FUN = function(row) do.call(paste0, as.list(row)))
 
   # pull and retrieve the columns
@@ -1837,20 +1617,16 @@ predict_metab.metab_bayes <- function(
     )
   }
   preds <- fit[c('date', fit.names)] |>
-    setNames(c('date', metab.names)) # these errors & warnings will mostly be date validity notes, unless split_dates==T
+    setNames(c('date', metab.names)) # these errors & warnings are mostly date validity notes
 
-  # add date-specific fitting warnings and errors as msgs.fit. though these
-  # could also be prediction messages if split_dates==T, we're planning to force
-  # split_dates to always be F in the near future. and whenever split_dates==F,
-  # date-specific messages are all just date validity notes and belong in
-  # fitting alone. general messages apply mostly to fitting so are noted here.
+  # add date-specific fitting warnings and errors as msgs.fit. date-specific
+  # messages are all just date validity notes and belong in fitting alone. general messages apply mostly to fitting so are noted here.
   # get_params also handles general messages, but because we don't call
   # get_params from this predict_metab function, we need to add those messages
   # separately here
-  warnings <- errors <- '.dplyr.var'
   if (!is.null(fit) && all(c('date', 'warnings', 'errors') %in% names(fit))) {
     messages <- fit |>
-      select(date, warnings, errors) |>
+      select("date", "warnings", "errors") |>
       compress_msgs(
         'msgs.fit',
         warnings.overall = metab_model@fit$warnings,

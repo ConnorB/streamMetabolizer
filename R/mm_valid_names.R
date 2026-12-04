@@ -21,7 +21,6 @@ mm_valid_names <- function(type = c('bayes', 'mle', 'night', 'Kmodel', 'sim')) {
   }
 
   # get lists of all common possibilities
-  . <- '.dplyr.var'
   all_ode_methods <- formals(mm_name)$ode_method |>
     eval() |>
     (\(x) x[x != 'NA'])()

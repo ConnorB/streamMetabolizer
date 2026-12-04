@@ -37,13 +37,12 @@ plot_metab_preds <- function(
     colors = list(GPP = c('#007929', '#23BC47'), ER = c('#A64B00', '#FF7400'))
   )
 
-  metab.mod <- GPP <- GPP.lower <- GPP.upper <- ER <- ER.lower <- ER.upper <- '.dplyr.var'
   metab_preds_GPP <- mutate(
     metab_preds,
     as = 'GPP',
-    fit = GPP,
-    lwr = GPP.lower,
-    upr = GPP.upper,
+    fit = .data$GPP,
+    lwr = .data$GPP.lower,
+    upr = .data$GPP.upper,
     var = 'GPP (g m^-2 d^-1)',
     col1 = params$colors[['GPP']][1],
     col2 = params$colors[['GPP']][2],
@@ -52,19 +51,21 @@ plot_metab_preds <- function(
   metab_preds_ER <- mutate(
     metab_preds,
     as = 'ER',
-    fit = ER,
-    lwr = ER.lower,
-    upr = ER.upper,
+    fit = .data$ER,
+    lwr = .data$ER.lower,
+    upr = .data$ER.upper,
     var = 'ER (g m^-2 d^-1)',
     col1 = params$colors[['ER']][1],
     col2 = params$colors[['ER']][2],
     lab = 'ER~(g~m^-2~d^-1)'
   )
 
-  var <- '.dplyr.var'
   metab_preds_all <- bind_rows(metab_preds_GPP, metab_preds_ER) |>
     mutate(
-      var = ordered(var, c(GPP = 'GPP (g m^-2 d^-1)', ER = 'ER (g m^-2 d^-1)'))
+      var = ordered(
+        .data$var,
+        c(GPP = 'GPP (g m^-2 d^-1)', ER = 'ER (g m^-2 d^-1)')
+      )
     )
 
   plot_out <- switch(
@@ -79,56 +80,37 @@ plot_metab_preds <- function(
         )
       }
 
-      . <- fit <- upr <- lwr <- date <- col1 <- col2 <- '.ggplot.var'
       preds_ggplot <- metab_preds_all |>
-        filter(as %in% y_var) |>
-        filter(!all(is.na(fit)), .by = as)
-      if ('GPP' %in% names(y_lim)) {
-        lim <- y_lim[['GPP']][1]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'GPP' | is.na(fit) | fit >= lim
-          )
-        }
-        lim <- y_lim[['GPP']][2]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'GPP' | is.na(fit) | fit <= lim
-          )
-        }
-      }
-      if ('ER' %in% names(y_lim)) {
-        lim <- y_lim[['ER']][1]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'ER' | is.na(fit) | fit >= lim
-          )
-        }
-        lim <- y_lim[['ER']][2]
-        if (!is.na(lim)) {
-          preds_ggplot <- filter(
-            preds_ggplot,
-            as != 'ER' | is.na(fit) | fit <= lim
-          )
-        }
-      }
-      g <- ggplot2::ggplot(preds_ggplot, ggplot2::aes(x = date))
+        filter(.data$as %in% y_var) |>
+        filter(!all(is.na(.data$fit)), .by = "as") |>
+        filter_plot_y_lim(y_lim, 'fit')
+      g <- ggplot2::ggplot(preds_ggplot, ggplot2::aes(x = .data$date))
       if (any(!is.na(preds_ggplot$lwr) & !is.na(preds_ggplot$upr))) {
         g <- g +
           ggplot2::geom_errorbar(
-            ggplot2::aes(ymin = lwr, ymax = upr, color = col1),
+            ggplot2::aes(
+              ymin = .data$lwr,
+              ymax = .data$upr,
+              color = .data$col1
+            ),
             alpha = 0.5
           )
       }
       g <- g +
-        ggplot2::geom_line(ggplot2::aes(y = fit, color = col1), na.rm = TRUE) +
-        ggplot2::geom_point(ggplot2::aes(y = fit, color = col1), na.rm = TRUE) +
+        ggplot2::geom_line(
+          ggplot2::aes(y = .data$fit, color = .data$col1),
+          na.rm = TRUE
+        ) +
+        ggplot2::geom_point(
+          ggplot2::aes(y = .data$fit, color = .data$col1),
+          na.rm = TRUE
+        ) +
         ggplot2::scale_color_identity(guide = 'none') +
         ggplot2::theme_bw() +
-        ggplot2::facet_grid(var ~ ., scales = "free_y") +
+        ggplot2::facet_grid(
+          rows = ggplot2::vars(.data$var),
+          scales = "free_y"
+        ) +
         ggplot2::xlab(params$xlab) +
         ggplot2::ylab(params$ylab)
       g

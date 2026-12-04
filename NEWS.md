@@ -18,11 +18,17 @@
 
 * `metab_inputs()` now uses structured cli messages for model specifications, optional inputs, and model information guidance.
 
+* `metab_Kmodel()` no longer errors when the `CI.max`, `discharge.daily.max`, or `velocity.daily.max` filters are set and `data_daily` has more than one day; days with a missing value for a filtered quantity are dropped. With `engine = "mean"`, the weighted mean now uses only the days kept after filtering, so K600 is no longer underestimated when any day is filtered out.
+
 * `mm_data_units()` now returns units with Unicode subscripts, superscripts, and SI symbols for clearer display.
 
 * `mm_validate_name()` errors now link to `mm_valid_names()` in the package manual.
 
+* `plot_DO_preds()` no longer drops every point of a variable when `y_lim` is set for a model without `DO.pure` (any non-simulation model); only values outside the limits are now excluded.
+
 * `plot_metab_data()` now provides a faceted quality-control plot for metabolism input data, including dissolved oxygen percent saturation when both dissolved oxygen columns are selected.
+
+* `specs(split_dates)` is deprecated. Bayesian models now always fit all valid days in one model; `split_dates = TRUE` is an error.
 
 * improved RStan support with safe persistent compilation caching outside the
 installed package, cache validation and read-only-directory fallback,

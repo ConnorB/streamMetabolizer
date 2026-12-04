@@ -244,7 +244,6 @@ prepdata_Kmodel <- function(
   }
 
   # Avoid global variable warnings in R CMD check
-  K600.daily.obs <- K600.daily.lower.obs <- K600.daily.upper.obs <- weight <- '.dplyr.var'
 
   # Rename the data so it's clear which K values are inputs and which are new model predictions
   if ('K600.daily.lower' %in% names(data_daily)) {
@@ -273,15 +272,16 @@ prepdata_Kmodel <- function(
       mutate(
         weight = switch(
           weights,
-          "1/CI" = 1 / (K600.daily.upper.obs - K600.daily.lower.obs),
-          "K600/CI" = pmax(K600.daily.obs, 0) /
-            (K600.daily.upper.obs - K600.daily.lower.obs)
+          "1/CI" = 1 /
+            (.data$K600.daily.upper.obs - .data$K600.daily.lower.obs),
+          "K600/CI" = pmax(.data$K600.daily.obs, 0) /
+            (.data$K600.daily.upper.obs - .data$K600.daily.lower.obs)
         )
       ) |>
-      mutate(weight = weight / sum(weight, na.rm = TRUE))
+      mutate(weight = .data$weight / sum(.data$weight, na.rm = TRUE))
   } else {
     data_daily <- data_daily |>
-      mutate(weight = 1 / length(which(!is.na(K600.daily.obs))))
+      mutate(weight = 1 / length(which(!is.na(.data$K600.daily.obs))))
   }
 
   out <- list(unfiltered = data_daily)
@@ -290,14 +290,14 @@ prepdata_Kmodel <- function(
   if (('CI.max' %in% names(filters)) && !isTRUE(is.na(filters[['CI.max']]))) {
     data_daily <- data_daily |>
       mutate(
-        weight = weight *
-          if (
-            K600.daily.upper.obs - K600.daily.lower.obs <= filters[['CI.max']]
-          ) {
-            1
-          } else {
-            0
-          }
+        weight = .data$weight *
+          dplyr::if_else(
+            .data$K600.daily.upper.obs - .data$K600.daily.lower.obs <=
+              filters[['CI.max']],
+            1,
+            0,
+            missing = 0
+          )
       )
   }
   if (
@@ -306,8 +306,13 @@ prepdata_Kmodel <- function(
   ) {
     data_daily <- data_daily |>
       mutate(
-        weight = weight *
-          if (discharge.daily <= filters[['discharge.daily.max']]) 1 else 0
+        weight = .data$weight *
+          dplyr::if_else(
+            discharge.daily <= filters[['discharge.daily.max']],
+            1,
+            0,
+            missing = 0
+          )
       )
   }
   if (
@@ -316,8 +321,13 @@ prepdata_Kmodel <- function(
   ) {
     data_daily <- data_daily |>
       mutate(
-        weight = weight *
-          if (velocity.daily <= filters[['velocity.daily.max']]) 1 else 0
+        weight = .data$weight *
+          dplyr::if_else(
+            velocity.daily <= filters[['velocity.daily.max']],
+            1,
+            0,
+            missing = 0
+          )
       )
   }
 
@@ -396,8 +406,7 @@ Kmodel_allply <- function(
   stop_strs <- warn_strs <- character(0)
 
   # remove rows whose weights signal they should be filtered out
-  weight <- '.dplyr.var'
-  data_daily_all <- dplyr::filter(data_daily_all, weight > 0)
+  data_daily_all <- dplyr::filter(data_daily_all, .data$weight > 0)
   # add transformations
   names(transforms) <- replace(
     names(transforms),
@@ -424,8 +433,10 @@ Kmodel_allply <- function(
         parse(text = trans_preds[['K600.daily.obs']]),
         envir = data_daily_all
       )
+      wt <- data_daily_all$weight
+      kept <- !is.na(Kobs) & !is.na(wt)
       overall <- list(
-        mean = sum(Kobs * data_daily_all$weight, na.rm = TRUE),
+        mean = sum(Kobs[kept] * wt[kept]) / sum(wt[kept]),
         se = (if (length(weights) > 0) {
           warn_strs <- c(warn_strs, "omitting sd for weighted mean")
           NA
@@ -548,7 +559,6 @@ get_params.metab_Kmodel <- function(
     do_ktrans <- !is.na(ktrans) && ktrans == 'log'
     engine <- get_specs(metab_model)$engine
     fit <- get_fit(metab_model)$overall
-    . <- '.dplyr.var'
     params <- select(data_daily, date)
     switch(
       engine,

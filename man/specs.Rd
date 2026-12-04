@@ -18,7 +18,7 @@ specs(
   init.ER.daily = -10,
   init.ER20 = -10,
   init.K600.daily = 10,
-  split_dates,
+  split_dates = deprecated(),
   keep_mcmcs = TRUE,
   keep_mcmc_data = TRUE,
   GPP_daily_mu = 3.1,
@@ -186,22 +186,14 @@ for those dates where K600 is NA. If there are any such dates, K600_init
 must have a numeric (non-NA) value, as this will be used to estimate K600
 for those dates. See the MLE Initial Values section under Details.}
 
-\item{split_dates}{Logical indicating whether the data should be split into
-daily chunks first (TRUE) or processed within one big model (FALSE). If
-valid days differ in their timestep length, split_dates will need to be
-TRUE; otherwise, FALSE is generally more efficient. FALSE is also the only
-appropriate solution for a hierarchical model that pools information on
-error, K600, etc. across days.}
+\item{split_dates}{\ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#deprecated}{\figure{lifecycle-deprecated.svg}{options: alt='[Deprecated]'}}}{\strong{[Deprecated]}} Bayesian models now
+always fit all valid days in one model.}
 
-\item{keep_mcmcs}{TRUE, FALSE, or (for nopool models) a vector of dates
-(coerced with as.Date if character, etc.) indicating whether to keep all of
-the mcmc model objects (TRUE), none of them (FALSE), or specific dates. The
-default is TRUE because these objects often need inspecting.}
+\item{keep_mcmcs}{Logical indicating whether to keep the MCMC model object.
+The default is TRUE because these objects often need inspecting.}
 
-\item{keep_mcmc_data}{FALSE, TRUE, or (for nopool models) a vector of dates
-(coerced with as.Date if character, etc.) indicating whether to keep all of
-the mcmc model objects (TRUE), none of them (FALSE), or specific dates. The
-default is FALSE because these objects can be very large.}
+\item{keep_mcmc_data}{Logical indicating whether to keep the data passed to
+the MCMC model. These objects can be very large.}
 
 \item{GPP_daily_mu}{The mean of a dnorm distribution for GPP_daily, the daily
 rate of gross primary production.}
@@ -503,8 +495,8 @@ often should, be overridden to tailor the model to your needs.
 \section{Relevant arguments}{
 
 \itemize{
-\item \code{metab_bayes}: Always relevant: \code{model_name}, \code{engine}, \code{split_dates},
-\code{keep_mcmcs}, \code{keep_mcmc_data}, \code{day_start}, \code{day_end}, \code{day_tests},
+\item \code{metab_bayes}: Always relevant: \code{model_name}, \code{engine}, \code{keep_mcmcs},
+\code{keep_mcmc_data}, \code{day_start}, \code{day_end}, \code{day_tests},
 \code{ER_daily_mu}, \code{ER_daily_sigma}, \code{params_in}, \code{params_out}, \code{n_chains},
 \code{n_cores}, \code{burnin_steps}, \code{saved_steps}, \code{thin_steps}, and \code{verbose}. The
 need for other arguments depends on \code{mm_parse_name(model_name)}:

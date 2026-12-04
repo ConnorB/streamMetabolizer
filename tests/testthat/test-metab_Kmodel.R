@@ -123,6 +123,30 @@ test_that("metab_Kmodel predictions (predict_metab, predict_DO) make sense", {
   expect_snapshot(predict_DO(mm), error = TRUE)
 })
 
+test_that("metab_Kmodel(mean) filters days and averages the kept weights", {
+  ddat <- data.frame(
+    date = as.Date("2012-08-15") + 0:3,
+    K600.daily = c(10, 20, 30, 40),
+    K600.daily.lower = c(9, 18, 28, 0),
+    K600.daily.upper = c(11, 22, 32, 100),
+    discharge.daily = c(1, 1, 5, 1)
+  )
+  mm <- metab_Kmodel(
+    data = NULL,
+    data_daily = ddat,
+    specs = specs(
+      mm_name("Kmodel", engine = "mean"),
+      weights = "1/CI",
+      filters = c(CI.max = 10, discharge.daily.max = 2)
+    )
+  )
+  expect_identical(get_fit(mm)$errors, character(0))
+  expect_equal(
+    get_params(mm)$K600.daily,
+    rep(exp(weighted.mean(log(c(10, 20)), c(1 / 2, 1 / 4))), 4)
+  )
+})
+
 test_that("try a complete PRK-K-PR workflow", {
   dat <- data_metab('10', res = '10', day_start = -1, day_end = 25)
 

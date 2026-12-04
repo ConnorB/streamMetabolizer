@@ -347,10 +347,9 @@ predict_DO.metab_night <- function(
   }
 
   # get the metabolism (GPP, ER) data and estimates; filter if requested
-  date <- ER.daily <- K600.daily <- row.first <- row.last <- ".dplyr.var"
   metab_ests <- get_fit(metab_model) |>
     mm_filter_dates(date_start = date_start, date_end = date_end) |>
-    dplyr::select(date, ER.daily, K600.daily, row.first, row.last)
+    dplyr::select("date", "ER.daily", "K600.daily", "row.first", "row.last")
 
   # re-process the input data with the metabolism estimates to predict DO, using
   # our special nighttime regression prediction function

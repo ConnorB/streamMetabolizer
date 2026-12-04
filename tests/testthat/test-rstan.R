@@ -167,7 +167,6 @@ test_that('RStan caches models and retained fits survive serialization', {
       model_path = stan_file,
       model_name = 'b_np_oi_tr_plrckm.stan',
       params_out = 'err_obs_iid_sigma',
-      split_dates = FALSE,
       keep_mcmc = TRUE,
       n_chains = 4,
       n_cores = 2,

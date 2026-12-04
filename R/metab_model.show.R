@@ -189,7 +189,6 @@ compress_msgs <- function(
     grepl("overall warnings", ddat$warnings)
   dateerr <- gsub("overall errors(;)*", "", ddat$errors)
   datewarn <- gsub("overall warnings(;)*", "", ddat$warnings)
-  messages <- errors <- warnings <- '.dplyr.var'
   ddat |>
     mutate(
       messages = paste(
@@ -207,8 +206,8 @@ compress_msgs <- function(
         )
       )
     ) |>
-    select(-warnings, -errors) |>
-    rename_with(~colname, messages)
+    select(-c("warnings", "errors")) |>
+    rename_with(~colname, "messages")
 }
 
 #' Format and print a summary of data frame of daily values

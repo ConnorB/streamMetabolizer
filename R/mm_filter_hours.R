@@ -12,13 +12,12 @@
 #' @import dplyr
 #' @keywords internal
 mm_filter_hours <- function(data, day_start, day_end) {
-  d0 <- ds <- de <- '.dplyr.var'
   data |>
     mutate(
       d0 = with_tz(as.POSIXct(data$date), 'UTC'),
-      ds = d0 + as.difftime(day_start, units = 'hours'),
-      de = d0 + as.difftime(day_end, units = 'hours')
+      ds = .data$d0 + as.difftime(day_start, units = 'hours'),
+      de = .data$d0 + as.difftime(day_end, units = 'hours')
     ) |>
-    filter(solar.time >= ds, solar.time < de) |>
-    select(-d0, -ds, -de)
+    filter(solar.time >= .data$ds, solar.time < .data$de) |>
+    select(-c("d0", "ds", "de"))
 }

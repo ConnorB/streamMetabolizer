@@ -167,9 +167,7 @@ importFrom(tidyr,
   pivot_wider
 )
 importFrom(utils,
-  available.packages,
   capture.output,
-  contrib.url,
   head,
   packageVersion,
   read.csv,

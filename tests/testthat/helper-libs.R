@@ -1,2 +1,2 @@
 suppressPackageStartupMessages(library(dplyr))
-library(ggplot2)
+suppressPackageStartupMessages(library(ggplot2))

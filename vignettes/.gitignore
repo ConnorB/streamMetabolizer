@@ -1,2 +1,6 @@
 /.quarto/
 **/*.quarto_ipynb
+*_files/
+*_cache/
+*.knit.md
+.build.timestamp

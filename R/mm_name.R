@@ -196,7 +196,6 @@ mm_name <- function(
   type <- match.arg(type)
 
   # set type-specific defaults where values weren't specified
-  . <- '.dplyr.var'
   if (type != 'Kmodel') {
     relevant_args <- names(formals(mm_name)) |>
       (\(x) x[!x %in% c('type', 'check_validity')])()

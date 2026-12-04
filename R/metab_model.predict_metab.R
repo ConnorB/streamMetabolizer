@@ -148,7 +148,6 @@ predict_metab.metab_model <- function(
     ) # for mm_predict_DO_1ply
 
     # attach warnings and errors if available
-    warnings <- errors <- '.dplyr.var'
     preds.cols <- append(
       names(preds),
       'msgs.fit',
@@ -157,7 +156,7 @@ predict_metab.metab_model <- function(
     fit <- get_fit(metab_model)
     if (!is.null(fit) && all(c('date', 'warnings', 'errors') %in% names(fit))) {
       messages <- fit |>
-        select(date, warnings, errors) |>
+        select("date", "warnings", "errors") |>
         compress_msgs('msgs.fit')
       preds <- full_join(preds, messages, by = join_by(date), copy = TRUE)
     } else {

@@ -38,7 +38,6 @@ get_params.metab_model <- function(
   features <- mm_parse_name(get_specs(metab_model)$model_name)
   param.names <- get_param_names(get_specs(metab_model)$model_name)
   metab.all <- unname(unlist(param.names))
-  . <- '.dplyr.var'
   metab.search <- c(paste0(c('date', 'warnings', 'errors'), '$'), metab.all) |>
     (\(x) paste0('^', x))() |>
     paste0(collapse = '|')

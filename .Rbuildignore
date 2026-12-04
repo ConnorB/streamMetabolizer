@@ -29,3 +29,7 @@
 # Ignore pre-commit config
 .pre-commit-config.yaml
 ^vignettes/.*_cache($|/)
+^vignettes/.*_files$
+^vignettes/.*\.html$
+^vignettes/.*\.knit\.md$
+^vignettes/\.build\.timestamp$

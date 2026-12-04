@@ -17,7 +17,6 @@ get_param_names.character <- function(metab_model, ...) {
     metab.needs <- c('K600.daily')
     metab.optional <- c()
   } else {
-    . <- '.dplyr.var'
     egdat <- eval(formals(paste0("metab_", features$type))$data)
     egdat <- bind_rows(egdat, egdat)
     dDOdt <- create_calc_dDOdt(
