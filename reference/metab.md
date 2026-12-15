@@ -251,7 +251,7 @@ get_info(mm)
 #> [1] "my info"
 get_fitting_time(mm)
 #>    user  system elapsed 
-#>   0.773   0.000   0.772 
+#>   0.772   0.000   0.772 
 
 # with chaining & customization
 library(dplyr)

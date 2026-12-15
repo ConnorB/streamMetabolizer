@@ -429,10 +429,11 @@ specs(
 
 - err_proc_acor_sigma_scale:
 
-  The scale (= sigma) parameter of a half-Cauchy distribution for
-  err_proc_acor_sigma, the standard deviation of the autocorrelated
-  component of process (& sometimes observation) error. Visualize the
-  PDF of err_proc_acor_sigma with
+  The scale (= sigma) parameter of the prior on err_proc_acor_sigma, the
+  standard deviation of the autocorrelated component of process (&
+  sometimes observation) error. The prior is half-Cauchy, or half-normal
+  when `err_proc_acor_light = TRUE`. Visualize the PDF of
+  err_proc_acor_sigma with
   [`plot_distribs()`](https://connorb.github.io/streamMetabolizer/reference/plot_distribs.md).
 
 - err_proc_acor_light_alpha_sigma:

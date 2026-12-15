@@ -10,6 +10,27 @@
   [`get_fit()`](https://connorb.github.io/streamMetabolizer/reference/get_fit.md)
   still reports them.
 
+- Bayesian trapezoid models without observation error (model names with
+  `pi_tr`, `pipp_tr`, `pc_tr`, or `pclv_tr`) now predict each DO
+  observation by a trapezoid step from the previous observation, solved
+  for the next DO. With `deficit_src = "DO_obs"` (names ending in `ko`),
+  the observation being scored was also on the right-hand side of its
+  own prediction, which biased K600 (and with it GPP and ER) low. With
+  `deficit_src = "DO_mod"` (names ending in `km`), each step started
+  from the previous prediction instead of the previous observation, so
+  the model ran free from each day’s first observation; it now steps
+  from `DO_obs[i]` and takes the reaeration deficit at `i` from the
+  modeled DO, as the Euler `km` models do.
+
+- Bayesian trapezoid models with observation error and
+  `deficit_src = "DO_obs"` (model names with `oi_tr`, `oipi_tr`,
+  `oipp_tr`, or `oipipp_tr` that end in `ko`) now include the Jacobian
+  of each trapezoid step. The observation being scored is also in its
+  own prediction, so the likelihood was missing a factor of
+  `1 + KO2 * timestep / 2` per step. The missing factor grows with K600,
+  so it pulled K600 estimates down, most noticeably when observation
+  error was large.
+
 - Messages, errors, and warnings now use structured cli formatting to
   make diagnostics clearer and more actionable.
 
@@ -109,7 +130,10 @@
 - added Bayesian process-only models with AR(1) process residuals and an
   optional light-varying innovation standard deviation, following Bob
   Hall’s `metab_proc_err` implementation; multi-day models apply the AR
-  likelihood across the concatenated series, including day boundaries
+  likelihood across the concatenated series, including day boundaries.
+  Light-varying models use a half-normal prior on the baseline
+  innovation standard deviation, as in that implementation; constant-SD
+  models keep the half-Cauchy prior
 
 - [`convert_date_to_doyhr()`](https://connorb.github.io/streamMetabolizer/reference/convert_date_to_doyhr.md)
   and
