@@ -35,9 +35,12 @@ jobs:
           http-user-agent: ${{ matrix.config.http-user-agent }}
           extra-repositories: https://stan-dev.r-universe.dev
 
+      # Install the package itself too: on Windows, the R process Quarto starts
+      # to render vignettes doesn't see R CMD build's temporary library
+      # (https://github.com/r-lib/rcmdcheck/issues/236).
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          extra-packages: any::rcmdcheck, local::.
           install-pandoc: true
           install-quarto: true
 
