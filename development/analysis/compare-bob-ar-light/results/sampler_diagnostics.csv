@@ -1,0 +1,9 @@
+"comparison","sm_model","model","divergences","max_Rhat","min_n_eff"
+"state_space","b_Kn_oipi_tr_plrckm.stan","Bob",0,1.40144179139459,11.8620668786465
+"state_space","b_Kn_oipi_tr_plrckm.stan","streamMetabolizer",0,2.03980526877001,3.69810181020302
+"iid_process_error","b_Kn_pi_tr_plrckm.stan","Bob",0,1.00169802603968,2433.92811074995
+"iid_process_error","b_Kn_pi_tr_plrckm.stan","streamMetabolizer",0,1.00055171451417,2236.44163748062
+"iid_process_error_deficit_DO_obs","b_Kn_pi_tr_plrcko.stan","streamMetabolizer",0,1.00094033653939,3231.85498009453
+"ar1_light","b_Kn_pclv_eu_plrcko.stan and b_Kn_pclv_tr_plrcko.stan","Bob",1,1.00202703788007,642.677990216541
+"ar1_light","b_Kn_pclv_eu_plrcko.stan and b_Kn_pclv_tr_plrcko.stan","streamMetabolizer (Euler)",1,1.01091321980816,736.963114671148
+"ar1_light","b_Kn_pclv_eu_plrcko.stan and b_Kn_pclv_tr_plrcko.stan","streamMetabolizer (trapezoid)",12,1.00724467660187,500.940602914079

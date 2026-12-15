@@ -123,6 +123,13 @@ plot_distribs <- function(
     err_proc_iid_sigma = 'halfcauchy',
     err_mult_GPP_sdlog = 'halfnormal'
   )[parname]
+  if (
+    parname == 'err_proc_acor_sigma' &&
+      mm_parse_name(sp$model_name)$err_proc_acor_light
+  ) {
+    distrib <- 'halfnormal'
+    hyperpars$sigma <- hyperpars$scale
+  }
 
   # create a data.frame illustrating the prior distribution
   indexed_prior <- FALSE # the usual case

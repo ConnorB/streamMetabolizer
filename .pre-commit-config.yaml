@@ -2,10 +2,12 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # Rendered Quarto HTML is regenerated on every render, so don't edit it
       - id: end-of-file-fixer
-        exclude: ^tests/testthat/_snaps/
+        exclude: ^(tests/testthat/_snaps/|development/.*\.html$)
       - id: trailing-whitespace
         args: ["--markdown-linebreak-ext=md,qmd"]
+        exclude: ^development/.*\.html$
 
   - repo: https://github.com/posit-dev/air-pre-commit
     rev: 0.13.0

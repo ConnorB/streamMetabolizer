@@ -116,7 +116,7 @@ model {
   }
   // Autocorrelation (phi) & SD (sigma) of the process errors
   err_proc_acor_phi ~ beta(err_proc_acor_phi_alpha, err_proc_acor_phi_beta);
-  err_proc_acor_sigma_scaled ~ cauchy(0, 1);
+  err_proc_acor_sigma_scaled ~ normal(0, 1);
   // Light effect on process-error innovation SD
   err_proc_acor_light_alpha_scaled ~ normal(0, 1);
 

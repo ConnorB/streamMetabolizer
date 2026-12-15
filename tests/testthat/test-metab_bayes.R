@@ -81,6 +81,61 @@ test_that("generated AR process-error Stan models use one-step residuals", {
   )
 })
 
+test_that("AR process-error sigma prior depends on the light term", {
+  constant_model <- readLines(mm_locate_filename('b_np_pc_tr_plrcko.stan'))
+  light_model <- readLines(mm_locate_filename('b_np_pclv_tr_plrcko.stan'))
+  prior <- 'err_proc_acor_sigma_scaled ~ '
+
+  expect_match(constant_model, paste0(prior, 'cauchy\\(0, 1\\)'), all = FALSE)
+  expect_match(light_model, paste0(prior, 'normal\\(0, 1\\)'), all = FALSE)
+})
+
+test_that("trapezoid models without observation error solve each step for the next DO", {
+  ko_model <- readLines(mm_locate_filename('b_Kn_pi_tr_plrcko.stan'))
+  km_model <- readLines(mm_locate_filename('b_Kn_pi_tr_plrckm.stan'))
+  acor_model <- readLines(mm_locate_filename('b_Kn_pclv_tr_plrcko.stan'))
+  implicit_step <- '(2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep)'
+  implicit_sigma <- '(timestep / (2.0 + KO2_inst[i+1,j] * timestep))'
+
+  for (model in list(ko_model, acor_model)) {
+    expect_match(model, 'DO_obs[i] .*', fixed = TRUE, all = FALSE)
+    expect_match(model, implicit_step, fixed = TRUE, all = FALSE)
+    expect_no_match(model, 'KO2_inst[i+1] .* DO_obs[i+1]', fixed = TRUE)
+  }
+  expect_match(ko_model, implicit_sigma, fixed = TRUE, all = FALSE)
+  expect_match(
+    km_model,
+    '(2.0 * DO_obs[i] - KO2_inst[i] .* DO_mod_partial[i] * timestep) ./',
+    fixed = TRUE,
+    all = FALSE
+  )
+  expect_match(km_model, implicit_sigma, fixed = TRUE, all = FALSE)
+})
+
+test_that("trapezoid models with observation error and observed deficits add the step Jacobian", {
+  jacobian <- 'target += log1p(KO2_inst[i+1] * timestep / 2.0);'
+  for (name in c(
+    'b_Kn_oi_tr_plrcko.stan',
+    'b_Kn_oipi_tr_plrcko.stan',
+    'b_Kn_oipp_tr_plrcko.stan',
+    'b_Kn_oipipp_tr_plrcko.stan'
+  )) {
+    expect_match(
+      readLines(mm_locate_filename(name)),
+      jacobian,
+      fixed = TRUE,
+      all = FALSE
+    )
+  }
+  for (name in c(
+    'b_Kn_oi_tr_plrckm.stan',
+    'b_Kn_oipi_eu_plrcko.stan',
+    'b_Kn_pi_tr_plrcko.stan'
+  )) {
+    expect_no_match(readLines(mm_locate_filename(name)), jacobian, fixed = TRUE)
+  }
+})
+
 # # NB: these lines work within testthat() calls:
 # skip()
 # skip_on_cran()

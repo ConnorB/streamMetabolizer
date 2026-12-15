@@ -69,8 +69,8 @@ transformed parameters {
   DO_mod_partial_sigma[1] = err_proc_iid_sigma * timestep ./ depth[1];
   for(i in 1:(n-1)) {
     DO_mod_partial[i+1] =
-      DO_mod_partial[i] .*
-        (2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep) + (
+      (2.0 * DO_obs[i] - KO2_inst[i] .* DO_mod_partial[i] * timestep) ./
+        (2.0 + KO2_inst[i+1] * timestep) + (
         (GPP_inst[i] + ER_inst[i]) ./ depth[i] +
         (GPP_inst[i+1] + ER_inst[i+1]) ./ depth[i+1] +
         KO2_inst[i] .* DO_sat[i] + KO2_inst[i+1] .* DO_sat[i+1]

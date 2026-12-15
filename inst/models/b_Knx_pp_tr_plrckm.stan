@@ -80,8 +80,8 @@ transformed parameters {
   // DO model
   for(i in 1:(n-1)) {
     DO_mod[i+1] =
-      DO_mod_partial[i] .*
-        (2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep) + (
+      (2.0 * DO_obs[i] - KO2_inst[i] .* DO_mod_partial[i] * timestep) ./
+        (2.0 + KO2_inst[i+1] * timestep) + (
         (GPP_inst[i] + ER_inst[i]) ./ depth[i] +
         (GPP_inst[i+1] + ER_inst[i+1]) ./ depth[i+1] +
         KO2_inst[i] .* DO_sat[i] + KO2_inst[i+1] .* DO_sat[i+1]

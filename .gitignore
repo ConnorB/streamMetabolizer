@@ -17,6 +17,7 @@ tests/testthat/Rplots.pdf
 temp
 development/**/*_cache/
 development/**/*_files/
+development/**/*.rds
 # Machine-specific files
 inst/models/*.stanrda
 inst/models/*.stanrds

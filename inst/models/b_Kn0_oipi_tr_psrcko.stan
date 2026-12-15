@@ -118,6 +118,12 @@ model {
   // SD (sigma) of the observation errors
   err_obs_iid_sigma_scaled ~ cauchy(0, 1);
 
+  // Jacobian of the trapezoid step: DO_obs[i+1] is in the mean it is scored
+  // against, so each step scales its density by 1 + KO2_inst[i+1] * timestep / 2
+  for(i in 1:(n-1)) {
+    target += log1p(KO2_inst[i+1] * timestep / 2.0);
+  }
+
   // Daily metabolism priors
   alpha_scaled ~ normal(0, 1);
   Pmax ~ normal(Pmax_mu, Pmax_sigma);

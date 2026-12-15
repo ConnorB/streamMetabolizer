@@ -90,12 +90,12 @@ transformed parameters {
   DO_mod[1] = DO_obs_1;
   for(i in 1:(n-1)) {
     DO_mod[i+1] =
-      DO_obs[i] + (
-        - KO2_inst[i] .* DO_obs[i] - KO2_inst[i+1] .* DO_obs[i+1] +
+      DO_obs[i] .*
+        (2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep) + (
         (GPP_inst[i] + ER_inst[i]) ./ depth[i] +
         (GPP_inst[i+1] + ER_inst[i+1]) ./ depth[i+1] +
         KO2_inst[i] .* DO_sat[i] + KO2_inst[i+1] .* DO_sat[i+1]
-      ) * (timestep / 2.0);
+      ) .* (timestep ./ (2.0 + KO2_inst[i+1] * timestep));
   }
   for(i in 1:(n-1)) {
     err_proc_acor[i] = DO_obs[i+1] - DO_mod[i+1];

@@ -1,0 +1,10 @@
+"parameter","comparison","mean_abs_difference","max_abs_difference"
+"ER","Bob (end of step) vs. streamMetabolizer Euler",0.378581919276355,1.40159116163025
+"ER","Bob (start of step) vs. streamMetabolizer Euler",0.298482886580573,0.699680775439013
+"ER","Bob (start of step) vs. Bob (end of step)",0.349300628700806,1.18753513092987
+"GPP","Bob (end of step) vs. streamMetabolizer Euler",0.203596375174497,0.543911926499693
+"GPP","Bob (start of step) vs. streamMetabolizer Euler",0.133922752115569,0.325978262998695
+"GPP","Bob (start of step) vs. Bob (end of step)",0.274725424130403,0.641373918005479
+"K600","Bob (end of step) vs. streamMetabolizer Euler",1.13019651940962,4.34354852315833
+"K600","Bob (start of step) vs. streamMetabolizer Euler",0.344794964685263,1.02969699058735
+"K600","Bob (start of step) vs. Bob (end of step)",1.15255311079509,4.75840122497114

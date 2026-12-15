@@ -582,6 +582,7 @@ mm_generate_mcmc_file <- function(
       if (err_proc_acor) {
         c(
           # s(fs('beta', 'err_proc_acor_phi'?)), # currently opting not to scale phi (which might be 0-1 or very close to 0)
+          # The same rescaling serves the half-Cauchy and half-normal priors
           s(fs('halfcauchy', 'err_proc_acor_sigma')),
           if (err_proc_acor_light) {
             s(fs('halfnormal', 'err_proc_acor_light_alpha'))
@@ -769,26 +770,43 @@ mm_generate_mcmc_file <- function(
               'euler' = c(
                 p(if (err_obs_iid) 'DO_mod' else 'DO_obs', '[i] + (')
               ),
-              'trapezoid' = c(
+              'trapezoid' = if (err_obs_iid) {
                 switch(
                   deficit_src,
                   'DO_obs' = c(
-                    p(if (err_obs_iid) 'DO_mod' else 'DO_obs', '[i] + ('),
+                    p('DO_mod[i] + ('),
                     p(
                       '  - KO2_inst[i] .* DO_obs[i] - KO2_inst[i+1] .* DO_obs[i+1] +'
                     )
                   ),
                   'DO_mod' = c(
-                    p(
-                      if (err_obs_iid) 'DO_mod' else 'DO_mod_partial',
-                      '[i] .*'
-                    ),
+                    p('DO_mod[i] .*'),
                     p(
                       '  (2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep) + ('
                     )
                   )
                 )
-              )
+              } else {
+                # Without observation error, each step starts from DO_obs[i]
+                # and is solved for the DO at i+1, which the trapezoid deficit
+                # at i+1 depends on. Putting the scored DO_obs[i+1] on the
+                # right-hand side would leave out the Jacobian of that step.
+                switch(
+                  deficit_src,
+                  'DO_obs' = c(
+                    p('DO_obs[i] .*'),
+                    p(
+                      '  (2.0 - KO2_inst[i] * timestep) ./ (2.0 + KO2_inst[i+1] * timestep) + ('
+                    )
+                  ),
+                  'DO_mod' = c(
+                    p(
+                      '(2.0 * DO_obs[i] - KO2_inst[i] .* DO_mod_partial[i] * timestep) ./'
+                    ),
+                    p('  (2.0 + KO2_inst[i+1] * timestep) + (')
+                  )
+                )
+              }
             ),
             p(
               '  (GPP_inst[i] + ER_inst[i]',
@@ -820,15 +838,11 @@ mm_generate_mcmc_file <- function(
                   ') ./ depth[i+1] +'
                 ),
                 p('  KO2_inst[i] .* DO_sat[i] + KO2_inst[i+1] .* DO_sat[i+1]'),
-                switch(
-                  deficit_src,
-                  'DO_obs' = c(
-                    s(') * (timestep / 2.0)')
-                  ),
-                  'DO_mod' = c(
-                    s(') .* (timestep ./ (2.0 + KO2_inst[i+1] * timestep))')
-                  )
-                )
+                if (err_obs_iid && deficit_src == 'DO_obs') {
+                  s(') * (timestep / 2.0)')
+                } else {
+                  s(') .* (timestep ./ (2.0 + KO2_inst[i+1] * timestep))')
+                }
               )
             )
           ),
@@ -844,13 +858,11 @@ mm_generate_mcmc_file <- function(
                   ),
                   'trapezoid' = indent(
                     'sqrt(inv_square(depth[i,j]) + inv_square(depth[i+1,j])) .*',
-                    switch(
-                      deficit_src,
-                      'DO_obs' = s('(timestep / 2.0)'),
-                      'DO_mod' = s(
-                        '(timestep / (2.0 + KO2_inst[i+1,j] * timestep))'
-                      )
-                    )
+                    if (err_obs_iid && deficit_src == 'DO_obs') {
+                      s('(timestep / 2.0)')
+                    } else {
+                      s('(timestep / (2.0 + KO2_inst[i+1,j] * timestep))')
+                    }
                   )
                 )
               ),
@@ -992,7 +1004,15 @@ mm_generate_mcmc_file <- function(
                 beta = 'err_proc_acor_phi_beta'
               )
             ), # currently opting not to scale phi (which might be 0-1 or very close to 0)
-            s('err_proc_acor_sigma_scaled ~ ', f('halfcauchy', scale = '1')),
+            # Light-varying models use a half-normal prior on the baseline SD
+            s(
+              'err_proc_acor_sigma_scaled ~ ',
+              if (err_proc_acor_light) {
+                f('halfnormal', sigma = '1')
+              } else {
+                f('halfcauchy', scale = '1')
+              }
+            ),
             if (err_proc_acor_light) {
               c(
                 comment('Light effect on process-error innovation SD'),
@@ -1041,6 +1061,22 @@ mm_generate_mcmc_file <- function(
         p('}'),
         comment('SD (sigma) of the observation errors'),
         s('err_obs_iid_sigma_scaled ~ ', f('halfcauchy', scale = '1'))
+      )
+    },
+
+    if (err_obs_iid && ode_method == 'trapezoid' && deficit_src == 'DO_obs') {
+      chunk(
+        comment(
+          'Jacobian of the trapezoid step: DO_obs[i+1] is in the mean it is scored'
+        ),
+        comment(
+          'against, so each step scales its density by 1 + KO2_inst[i+1] * timestep / 2'
+        ),
+        p('for(i in 1:(n-1)) {'),
+        indent(
+          s('target += log1p(KO2_inst[i+1] * timestep / 2.0)')
+        ),
+        p('}')
       )
     },
 

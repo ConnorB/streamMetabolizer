@@ -1,6 +1,6 @@
 ---
-title: "Comparing Bob Hall's AR(1) light-varying model with streamMetabolizer"
-subtitle: "metab_pi_ar_light_2.stan vs. streamMetabolizer's AR(1), light-varying process-error model"
+title: "Comparing Bob Hall's metabolism models with streamMetabolizer"
+subtitle: "State-space, IID process-error, and AR(1) light-varying process-error models"
 author: "Connor Brown"
 date: today
 format:
@@ -14,60 +14,62 @@ format:
     fig-height: 6
     df-print: paged
 execute:
-  cache: true
   warning: false
   message: false
   echo: true
+knitr:
+  opts_chunk:
+    dev: ragg_png
 params:
-  metab_proc_err_dir: "/Users/connor/GitHub/metab_proc_err"
-  bob_stan_file: ""          # defaults to metab_pi_ar_light_2_modern.stan in metab_proc_err_dir
-  bob_proc_stan_file: ""     # defaults to metab_pi_2_modern.stan in metab_proc_err_dir
-  output_dir: ""             # defaults to comparison_bob_ar_light_output next to this document
+  metab_proc_err_repo: "robohall/metab_proc_err"                # GitHub repo with Bob's data and Stan files
+  metab_proc_err_ref: "a19438db8bfb37b377ed6fab95b33fccb3230517"  # commit, branch, or tag to download from
+  output_dir: ""             # defaults to results/ next to this document
   chains: 4
   iter: 2000
   warmup: 1000
+  cores: 0                   # parallel chains; 0 uses one core per chain, up to the cores available
   seed: 20260711
   save_fits: false
   write_outputs: true        # also write the CSV/PNG/PDF artifacts the original script produced
 ---
 
-This document is the literate version of `compare_bob_ar_light.R`. It fits Bob
-Hall's `metab_pi_ar_light_2.stan` model and streamMetabolizer's AR(1),
-light-varying process-error model to the same Gallatin River data, then compares
-their daily metabolism estimates, overall parameters, process residuals, fit
-metrics, and sampler diagnostics. It repeats the exercise for the simpler IID
-process-error models (`metab_pi_2.stan` vs. streamMetabolizer's IID model).
+This document fits Bob Hall's Stan models and the matching streamMetabolizer models to the same Gallatin River data. It follows the order of Bob's `compare_streamMetabolizer.R`:
 
-It is a standalone analysis: it is not sourced by the package and is not part of
-the package test suite.
+1. State-space models with observation and process error (`metab_oipi_2.stan`).
+2. IID process-error models (`metab_pi_2.stan`).
 
-**Rendering.** Render from the repository root so the working-tree package code
-is loaded:
+It then compares streamMetabolizer's new AR(1) process-error model with a light-varying innovation SD (`err_proc_acor = TRUE`, `err_proc_acor_light = TRUE`) with Bob's `metab_pi_ar_light_2.stan`, including process residuals, fit metrics, and the effect of the ODE method. Every plot names the streamMetabolizer model and Bob's Stan file it shows.
+
+It is a standalone analysis: it is not sourced by the package and is not part of the package test suite.
+
+**Rendering.** Render from the repository root so the working-tree package code is loaded:
 
 ```bash
 quarto render development/analysis/compare-bob-ar-light/compare_bob_ar_light.qmd
 ```
 
-Settings such as the location of the `metab_proc_err` checkout, the Stan files,
-the output directory, and the sampler configuration are exposed as Quarto
-`params` in the YAML header above. Override them at render time, e.g.:
+Bob's data and Stan files are downloaded from his GitHub repository ([robohall/metab_proc_err](https://github.com/robohall/metab_proc_err)), pinned to a commit so the inputs don't change under the analysis. Settings such as the repository and commit, the output directory, and the sampler configuration are exposed as Quarto `params` in the YAML header above. Override them at render time, e.g.:
 
 ```bash
 quarto render development/analysis/compare-bob-ar-light/compare_bob_ar_light.qmd \
   -P chains:2 -P iter:1000 -P warmup:500 \
-  -P metab_proc_err_dir:/path/to/metab_proc_err
+  -P metab_proc_err_ref:main
 ```
 
 ## Setup
 
-We require **devtools**, **ggplot2**, **lubridate**, and **rstan**. The
-working tree is loaded with `devtools::load_all()` when a `DESCRIPTION` is
-present so the analysis exercises the local model code; otherwise the installed
-package is used.
+We require **devtools**, **ggplot2**, **here**, **lubridate**, **ragg**, and **rstan**. The working tree is loaded with `devtools::load_all()` when a `DESCRIPTION` is present so the analysis exercises the local model code; otherwise the installed package is used.
 
 ```{r}
 #| label: packages
-required_packages <- c("devtools", "ggplot2", "lubridate", "rstan")
+required_packages <- c(
+  "devtools",
+  "ggplot2",
+  "here",
+  "lubridate",
+  "ragg",
+  "rstan"
+)
 missing_packages <- required_packages[
   !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
 ]
@@ -92,29 +94,72 @@ if (!is.na(repo_root)) {
   library(streamMetabolizer)
 }
 
-# Cache the expensive model fits, and track cross-chunk dependencies so cached
-# fits invalidate when their inputs change.
-knitr::opts_chunk$set(autodep = TRUE)
+# Quarto defines `params` when rendering; read the YAML defaults when running
+# chunks interactively.
+if (!exists("params")) {
+  params <- rmarkdown::yaml_front_matter(
+    here::here(
+      "development/analysis/compare-bob-ar-light/compare_bob_ar_light.qmd"
+    )
+  )$params
+}
+
+# Only the model-fit chunks are cached (`#| cache: true`). Each one's
+# `cache.extra` is `cache_key()` of everything the fit depends on (its specs or
+# data, its Stan file, and the sampler params), so a cached fit is reused only
+# when none of those have changed. Other chunks are cheap and rerun every time;
+# some create plots that hold a whole stanfit, too large for knitr's cache.
+cache_key <- function(...) {
+  cli::hash_obj_sha256(list(
+    ...,
+    params[c(
+      "metab_proc_err_repo",
+      "metab_proc_err_ref",
+      "chains",
+      "iter",
+      "warmup",
+      "seed"
+    )]
+  ))
+}
 ```
 
-Resolve the input files and the output directory from the parameters, and check
-that the required inputs exist.
+Download Bob's input files from GitHub, resolve the output directory, and check that the required inputs exist.
 
 ```{r}
 #| label: paths
-metab_proc_err_dir <- params$metab_proc_err_dir
-data_file <- file.path(metab_proc_err_dir, "GallatinTestDownstream.csv")
+metab_proc_err_url <- paste0(
+  "https://raw.githubusercontent.com/",
+  params$metab_proc_err_repo,
+  "/",
+  params$metab_proc_err_ref
+)
+metab_proc_err_dir <- file.path(
+  tempdir(),
+  "metab_proc_err",
+  gsub("[^[:alnum:]._-]", "_", params$metab_proc_err_ref)
+)
+dir.create(metab_proc_err_dir, recursive = TRUE, showWarnings = FALSE)
 
-bob_stan_file <- if (nzchar(params$bob_stan_file)) {
-  params$bob_stan_file
-} else {
-  file.path(metab_proc_err_dir, "metab_pi_ar_light_2_modern.stan")
+# Download a file from Bob's repository once per R session, and record where it
+# came from so the comparison notes can cite it.
+download_bob_file <- function(name) {
+  url <- paste0(metab_proc_err_url, "/", name)
+  dest <- file.path(metab_proc_err_dir, name)
+  if (!file.exists(dest)) {
+    # Download to a temporary name first so a failed download leaves no file.
+    partial <- paste0(dest, ".part")
+    on.exit(unlink(partial), add = TRUE)
+    utils::download.file(url, partial, quiet = TRUE, mode = "wb")
+    file.rename(partial, dest)
+  }
+  structure(dest, source = url)
 }
-bob_proc_stan_file <- if (nzchar(params$bob_proc_stan_file)) {
-  params$bob_proc_stan_file
-} else {
-  file.path(metab_proc_err_dir, "metab_pi_2_modern.stan")
-}
+
+data_file <- download_bob_file("GallatinTestDownstream.csv")
+bob_oipi_stan_file <- download_bob_file("metab_oipi_2.stan")
+bob_pi_stan_file <- download_bob_file("metab_pi_2.stan")
+bob_ar_stan_file <- download_bob_file("metab_pi_ar_light_2.stan")
 
 analysis_dir <- if (!is.na(repo_root)) {
   file.path(repo_root, "development", "analysis", "compare-bob-ar-light")
@@ -124,21 +169,35 @@ analysis_dir <- if (!is.na(repo_root)) {
 output_dir <- if (nzchar(params$output_dir)) {
   params$output_dir
 } else {
-  file.path(analysis_dir, "comparison_bob_ar_light_output")
+  file.path(analysis_dir, "results")
 }
 
 if (!file.exists(data_file)) {
   stop("Data file not found: ", data_file)
 }
-if (!file.exists(bob_stan_file)) {
-  stop("Bob Stan file not found: ", bob_stan_file)
-}
-if (!file.exists(bob_proc_stan_file)) {
-  stop("Bob process-error Stan file not found: ", bob_proc_stan_file)
+for (stan_file in c(bob_oipi_stan_file, bob_pi_stan_file, bob_ar_stan_file)) {
+  if (!file.exists(stan_file)) {
+    stop("Bob Stan file not found: ", stan_file)
+  }
 }
 
 if (params$write_outputs) {
   dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+}
+
+# Helper: read one of Bob's Stan files and update its removed syntax in memory,
+# leaving his source file unchanged. Old-style array declarations such as
+# `int <lower=0> day[T];` become `array[T] int<lower=0> day;`, and the `<-`
+# assignment operator becomes `=`.
+read_modernized_stan <- function(file) {
+  code <- paste(readLines(file, warn = FALSE), collapse = "\n")
+  code <- gsub(
+    "\\b(int|real)\\s*(<[^>;]*>)?\\s+(\\w+)\\s*\\[([^]]+)\\]\\s*;",
+    "array[\\4] \\1\\2 \\3;",
+    code,
+    perl = TRUE
+  )
+  gsub("<-", "=", code, fixed = TRUE)
 }
 
 # Helper: write a CSV artifact only when write_outputs is TRUE, and always
@@ -168,15 +227,15 @@ if (is.na(detected_cores)) {
   detected_cores <- chains
 }
 cores <- min(chains, detected_cores)
+if (as.integer(params$cores) > 0) {
+  cores <- min(cores, as.integer(params$cores))
+}
 options(mc.cores = cores)
 ```
 
 ### Constants and helper functions
 
-Constants used by Bob's `example_data.R`, plus his barometric-pressure and
-temperature-correction helpers. `bpcalc_atm()` converts a standard sea-level
-pressure to the site altitude, and `Kcor()` applies Bob's temperature
-correction from `K600` to `KO2`.
+Constants used by Bob's `example_data.R`, plus his barometric-pressure and temperature-correction helpers. `bpcalc_atm()` converts a standard sea-level pressure to the site altitude, and `Kcor()` applies Bob's temperature correction from `K600` to `KO2`.
 
 ```{r}
 #| label: constants
@@ -206,8 +265,7 @@ Kcor <- function(temp, K600) {
 
 ## Data preparation
 
-Read the Gallatin downstream data, derive solar time, modeled light, DO
-saturation, and Bob's `KO2` conversion factor.
+Read the Gallatin downstream data, derive solar time, modeled light, DO saturation, and Bob's `KO2` conversion factor.
 
 ```{r}
 #| label: prepare-data
@@ -231,10 +289,7 @@ gallatin$DO.sat <- calc_DO_sat(
 gallatin$Kc_bob <- Kcor(gallatin$temp, 1)
 ```
 
-Match the exact window in Bob's example: 30 solar days, each from 04:00 to
-04:00, with 10-minute observations from 04:05 through 03:55. The script checks
-that the selected data contain a whole number of solar days and that there are
-exactly 144 observations per day across 30 days.
+Match the exact window in Bob's example: 30 solar days, each from 04:00 to 04:00, with 10-minute observations from 04:05 through 03:55. The script checks that the selected data contain a whole number of solar days and that there are exactly 144 observations per day across 30 days.
 
 ```{r}
 #| label: window-and-days
@@ -262,9 +317,7 @@ gallatin$date <- as.Date(
 )
 ```
 
-Assemble the two input structures: `bob_data` is the list expected by Bob's
-Stan models, and `sm_data` is the data frame expected by
-`streamMetabolizer::metab()`.
+Assemble the two input structures: `bob_data` is the list expected by Bob's Stan models, and `sm_data` is the data frame expected by `streamMetabolizer::metab()`.
 
 ```{r}
 #| label: assemble-inputs
@@ -291,226 +344,74 @@ sm_data <- data.frame(
 )
 ```
 
-## AR(1) light-varying process-error model
+## Shared helpers
 
-### Fit Bob's model
+Helpers used by every comparison below.
 
-Compile and sample `metab_pi_ar_light_2.stan`.
-
-```{r}
-#| label: fit-bob-ar
-#| cache: true
-bob_stan_model <- rstan::stan_model(
-  file = bob_stan_file,
-  model_name = "bob_metab_pi_ar_light_2"
-)
-bob_fit <- rstan::sampling(
-  object = bob_stan_model,
-  data = bob_data,
-  chains = chains,
-  iter = iter,
-  warmup = warmup,
-  seed = seed,
-  cores = cores,
-  refresh = max(1, floor((iter - warmup) / 10))
-)
-```
-
-### Fit the streamMetabolizer model
-
-Build the model name and specs. Priors are matched to Bob's shared priors. The
-baseline process-SD prior intentionally *cannot* be matched through `specs()`:
-Bob uses half-normal(0, 1), whereas the package model retains
-streamMetabolizer's half-Cauchy(0, 1) prior.
+- `sm_specs()` builds streamMetabolizer specs with the priors shared with Bob's Stan files and the sampler settings above.
+- `fit_bob_model()` compiles and samples one of Bob's Stan files.
+- `get_stanfit()` pulls the retained `stanfit` from a streamMetabolizer fit.
+- `stan_summary()`, `daily_parameter_comparison()`, `overall_comparison()`, `posterior_median()`, `rmse()`, and `sampler_diagnostics()` summarize fits.
+- `model_subtitle()` names the models in every plot, so each figure (including the saved PNG and PDF copies, which have no captions) says which streamMetabolizer model it shows.
 
 ```{r}
-#| label: sm-ar-specs
-new_model_name <- mm_name(
-  type = "bayes",
-  pool_K600 = "normal",
-  err_obs_iid = FALSE,
-  err_proc_acor = TRUE,
-  err_proc_acor_light = TRUE,
-  err_proc_iid = FALSE,
-  err_proc_GPP = FALSE,
-  ode_method = "euler",
-  GPP_fun = "linlight",
-  ER_fun = "constant",
-  deficit_src = "DO_obs",
-  engine = "stan"
-)
+#| label: helpers
+sm_specs <- function(model_name, ...) {
+  specs(
+    model_name,
+    day_start = day_start,
+    day_end = day_end,
+    keep_mcmcs = TRUE,
+    keep_mcmc_data = TRUE,
+    GPP_daily_mu = 0,
+    GPP_daily_lower = -Inf,
+    GPP_daily_sigma = 10,
+    ER_daily_mu = -2,
+    ER_daily_upper = Inf,
+    ER_daily_sigma = 8,
+    K600_daily_meanlog_meanlog = log(k600_prior_center),
+    K600_daily_meanlog_sdlog = 0.7,
+    K600_daily_sdlog_sigma = 0.05,
+    n_chains = chains,
+    n_cores = cores,
+    burnin_steps = warmup,
+    saved_steps = iter - warmup,
+    thin_steps = 1,
+    stan_engine = "rstan",
+    verbose = FALSE,
+    ...
+  )
+}
 
-new_specs <- specs(
-  new_model_name,
-  day_start = day_start,
-  day_end = day_end,
-  keep_mcmcs = TRUE,
-  keep_mcmc_data = TRUE,
-  GPP_daily_mu = 0,
-  GPP_daily_lower = -Inf,
-  GPP_daily_sigma = 10,
-  ER_daily_mu = -2,
-  ER_daily_upper = Inf,
-  ER_daily_sigma = 8,
-  K600_daily_meanlog_meanlog = log(k600_prior_center),
-  K600_daily_meanlog_sdlog = 0.7,
-  K600_daily_sdlog_sigma = 0.05,
-  err_proc_acor_phi_alpha = 1,
-  err_proc_acor_phi_beta = 1,
-  err_proc_acor_sigma_scale = 1,
-  err_proc_acor_light_alpha_sigma = 5,
-  n_chains = chains,
-  n_cores = cores,
-  burnin_steps = warmup,
-  saved_steps = iter - warmup,
-  thin_steps = 1,
-  stan_engine = "rstan",
-  verbose = FALSE
-)
-new_specs <- revise(
-  new_specs,
-  params_out = union(new_specs$params_out, "DO_mod")
-)
-new_model_name
-```
+fit_bob_model <- function(stan_file, model_name) {
+  model <- rstan::stan_model(
+    model_code = read_modernized_stan(stan_file),
+    model_name = model_name
+  )
+  rstan::sampling(
+    object = model,
+    data = bob_data,
+    chains = chains,
+    iter = iter,
+    warmup = warmup,
+    seed = seed,
+    cores = cores,
+    refresh = max(1, floor((iter - warmup) / 10))
+  )
+}
 
-Fit the model and extract the retained `stanfit` object.
-
-```{r}
-#| label: fit-sm-ar
-#| cache: true
-sm_fit <- metab(
-  specs = new_specs,
-  data = sm_data,
-  info = c(site = "Gallatin downstream", source = "Hall comparison")
-)
-sm_stan_fit <- get_mcmc(sm_fit)
-if (!inherits(sm_stan_fit, "stanfit")) {
-  stan_fits <- Filter(function(x) inherits(x, "stanfit"), sm_stan_fit)
+get_stanfit <- function(fit) {
+  stan_fit <- get_mcmc(fit)
+  if (inherits(stan_fit, "stanfit")) {
+    return(stan_fit)
+  }
+  stan_fits <- Filter(function(x) inherits(x, "stanfit"), stan_fit)
   if (length(stan_fits) != 1) {
     stop("Expected exactly one retained streamMetabolizer stanfit object")
   }
-  sm_stan_fit <- stan_fits[[1]]
+  stan_fits[[1]]
 }
-```
 
-## IID process-error model
-
-These are the models compared in Bob's `compare_streamMetabolizer.R`. The
-obsolete array declaration in `metab_pi_2.stan` is modernized in memory without
-changing Bob's source file.
-
-### Fit Bob's IID process-error model
-
-```{r}
-#| label: fit-bob-proc
-#| cache: true
-bob_proc_stan_code <- paste(
-  readLines(bob_proc_stan_file, warn = FALSE),
-  collapse = "\n"
-)
-bob_proc_stan_code <- sub(
-  "int <lower=0> day[T];",
-  "array[T] int <lower=0> day;",
-  bob_proc_stan_code,
-  fixed = TRUE
-)
-bob_proc_stan_code <- gsub("<-", "=", bob_proc_stan_code, fixed = TRUE)
-
-bob_proc_stan_model <- rstan::stan_model(
-  model_code = bob_proc_stan_code,
-  model_name = "bob_metab_pi_2"
-)
-bob_proc_fit <- rstan::sampling(
-  object = bob_proc_stan_model,
-  data = bob_data,
-  chains = chains,
-  iter = iter,
-  warmup = warmup,
-  seed = seed,
-  cores = cores,
-  refresh = max(1, floor((iter - warmup) / 10))
-)
-```
-
-### Fit the streamMetabolizer IID process-error model
-
-```{r}
-#| label: sm-proc-specs
-sm_proc_model_name <- mm_name(
-  type = "bayes",
-  pool_K600 = "normal",
-  err_obs_iid = FALSE,
-  err_proc_acor = FALSE,
-  err_proc_acor_light = FALSE,
-  err_proc_iid = TRUE,
-  err_proc_GPP = FALSE,
-  ode_method = "euler",
-  GPP_fun = "linlight",
-  ER_fun = "constant",
-  deficit_src = "DO_obs",
-  engine = "stan"
-)
-sm_proc_specs <- specs(
-  sm_proc_model_name,
-  day_start = day_start,
-  day_end = day_end,
-  keep_mcmcs = TRUE,
-  keep_mcmc_data = TRUE,
-  GPP_daily_mu = 0,
-  GPP_daily_lower = -Inf,
-  GPP_daily_sigma = 10,
-  ER_daily_mu = -2,
-  ER_daily_upper = Inf,
-  ER_daily_sigma = 8,
-  K600_daily_meanlog_meanlog = log(k600_prior_center),
-  K600_daily_meanlog_sdlog = 0.7,
-  K600_daily_sdlog_sigma = 0.05,
-  err_proc_iid_sigma_scale = 5,
-  n_chains = chains,
-  n_cores = cores,
-  burnin_steps = warmup,
-  saved_steps = iter - warmup,
-  thin_steps = 1,
-  stan_engine = "rstan",
-  verbose = FALSE
-)
-sm_proc_specs <- revise(
-  sm_proc_specs,
-  params_out = union(sm_proc_specs$params_out, "DO_mod_partial")
-)
-sm_proc_model_name
-```
-
-```{r}
-#| label: fit-sm-proc
-#| cache: true
-sm_proc_fit <- metab(
-  specs = sm_proc_specs,
-  data = sm_data,
-  info = c(site = "Gallatin downstream", source = "Hall process comparison")
-)
-sm_proc_stan_fit <- get_mcmc(sm_proc_fit)
-if (!inherits(sm_proc_stan_fit, "stanfit")) {
-  proc_stan_fits <- Filter(
-    function(x) inherits(x, "stanfit"),
-    sm_proc_stan_fit
-  )
-  if (length(proc_stan_fits) != 1) {
-    stop("Expected exactly one retained process-error stanfit object")
-  }
-  sm_proc_stan_fit <- proc_stan_fits[[1]]
-}
-```
-
-## Parameter comparisons
-
-Two small helpers: `stan_summary()` pulls posterior summaries for a parameter,
-and `daily_parameter_comparison()` aligns Bob's and streamMetabolizer's daily
-parameters by date.
-
-```{r}
-#| label: comparison-helpers
 stan_summary <- function(fit, parameter) {
   out <- rstan::summary(
     fit,
@@ -530,303 +431,70 @@ stan_summary <- function(fit, parameter) {
   )
 }
 
-daily_parameter_comparison <- function(
-  bob_fit_object,
-  sm_fit_object,
-  bob_parameter,
-  sm_parameter,
-  label
-) {
-  bob <- stan_summary(bob_fit_object, bob_parameter)
-  sm <- stan_summary(sm_fit_object, sm_parameter)
-  if (nrow(bob) != nday || nrow(sm) != nday) {
-    stop("Unexpected daily parameter length for ", label)
-  }
-  data.frame(
-    date = sort(unique(gallatin$date)),
-    parameter = label,
-    bob_mean = bob$mean,
-    bob_median = bob$median,
-    bob_lower = bob$lower,
-    bob_upper = bob$upper,
-    bob_Rhat = bob$Rhat,
-    sm_mean = sm$mean,
-    sm_median = sm$median,
-    sm_lower = sm$lower,
-    sm_upper = sm$upper,
-    sm_Rhat = sm$Rhat
+# Align Bob's and streamMetabolizer's daily GPP, ER, and K600 by date.
+daily_parameter_comparison <- function(bob_fit_object, sm_fit_object) {
+  pairs <- list(
+    GPP = c("GPP", "GPP_daily"),
+    ER = c("ER", "ER_daily"),
+    K600 = c("K", "K600_daily")
+  )
+  do.call(
+    rbind,
+    lapply(names(pairs), function(label) {
+      bob <- stan_summary(bob_fit_object, pairs[[label]][1])
+      sm <- stan_summary(sm_fit_object, pairs[[label]][2])
+      if (nrow(bob) != nday || nrow(sm) != nday) {
+        stop("Unexpected daily parameter length for ", label)
+      }
+      data.frame(
+        date = sort(unique(gallatin$date)),
+        parameter = label,
+        bob_mean = bob$mean,
+        bob_median = bob$median,
+        bob_lower = bob$lower,
+        bob_upper = bob$upper,
+        bob_Rhat = bob$Rhat,
+        sm_mean = sm$mean,
+        sm_median = sm$median,
+        sm_lower = sm$lower,
+        sm_upper = sm$upper,
+        sm_Rhat = sm$Rhat
+      )
+    })
   )
 }
-```
 
-### Daily GPP, ER, and K600 (AR(1) model)
-
-```{r}
-#| label: daily-comparison
-daily_comparison <- rbind(
-  daily_parameter_comparison(bob_fit, sm_stan_fit, "GPP", "GPP_daily", "GPP"),
-  daily_parameter_comparison(bob_fit, sm_stan_fit, "ER", "ER_daily", "ER"),
-  daily_parameter_comparison(bob_fit, sm_stan_fit, "K", "K600_daily", "K600")
-)
-write_output_csv(daily_comparison, "daily_parameter_comparison.csv")
-knitr::kable(daily_comparison, digits = 3)
-```
-
-### Daily GPP, ER, and K600 (IID process-error model)
-
-```{r}
-#| label: proc-daily-comparison
-proc_daily_comparison <- rbind(
-  daily_parameter_comparison(
-    bob_proc_fit,
-    sm_proc_stan_fit,
-    "GPP",
-    "GPP_daily",
-    "GPP"
-  ),
-  daily_parameter_comparison(
-    bob_proc_fit,
-    sm_proc_stan_fit,
-    "ER",
-    "ER_daily",
-    "ER"
-  ),
-  daily_parameter_comparison(
-    bob_proc_fit,
-    sm_proc_stan_fit,
-    "K",
-    "K600_daily",
-    "K600"
+# Summarize overall parameters; `mapping` pairs Bob's names with
+# streamMetabolizer's.
+overall_comparison <- function(bob_fit_object, sm_fit_object, mapping) {
+  do.call(
+    rbind,
+    lapply(seq_len(nrow(mapping)), function(i) {
+      bob <- stan_summary(bob_fit_object, mapping$bob[i])
+      sm <- stan_summary(sm_fit_object, mapping$streamMetabolizer[i])
+      data.frame(
+        parameter = mapping$parameter[i],
+        model = c("Bob", "streamMetabolizer"),
+        rbind(bob[1, -1, drop = FALSE], sm[1, -1, drop = FALSE]),
+        row.names = NULL
+      )
+    })
   )
-)
-write_output_csv(proc_daily_comparison, "proc_daily_parameter_comparison.csv")
-knitr::kable(proc_daily_comparison, digits = 3)
-```
+}
 
-### Overall parameters (AR(1) model)
-
-Map Bob's overall parameter names to their streamMetabolizer counterparts and
-summarize both.
-
-```{r}
-#| label: overall-comparison
-overall_mapping <- data.frame(
-  parameter = c("phi", "baseline_sigma", "light_alpha", "K_meanlog", "K_sdlog"),
-  bob = c("phi", "sigproc", "alpha", "Kmean", "Ksd"),
-  streamMetabolizer = c(
-    "err_proc_acor_phi",
-    "err_proc_acor_sigma",
-    "err_proc_acor_light_alpha",
-    "K600_daily_predlog",
-    "K600_daily_sdlog"
-  )
-)
-overall_comparison <- do.call(
-  rbind,
-  lapply(seq_len(nrow(overall_mapping)), function(i) {
-    bob <- stan_summary(bob_fit, overall_mapping$bob[i])
-    sm <- stan_summary(sm_stan_fit, overall_mapping$streamMetabolizer[i])
-    data.frame(
-      parameter = overall_mapping$parameter[i],
-      model = c("Bob", "streamMetabolizer"),
-      rbind(bob[1, -1, drop = FALSE], sm[1, -1, drop = FALSE]),
-      row.names = NULL
-    )
-  })
-)
-write_output_csv(overall_comparison, "overall_parameter_comparison.csv")
-knitr::kable(overall_comparison, digits = 3)
-```
-
-### Overall parameters (IID process-error model)
-
-For the IID comparison, note that Bob's `sigproc` is a per-timestep DO residual
-SD while streamMetabolizer's `err_proc_iid_sigma` is a process-rate SD, so the
-raw sigma values are not directly comparable.
-
-```{r}
-#| label: proc-overall-comparison
-proc_overall_mapping <- data.frame(
-  parameter = c("baseline_sigma", "K_meanlog", "K_sdlog"),
-  bob = c("sigproc", "Kmean", "Ksd"),
-  streamMetabolizer = c(
-    "err_proc_iid_sigma",
-    "K600_daily_predlog",
-    "K600_daily_sdlog"
-  )
-)
-proc_overall_comparison <- do.call(
-  rbind,
-  lapply(seq_len(nrow(proc_overall_mapping)), function(i) {
-    bob <- stan_summary(bob_proc_fit, proc_overall_mapping$bob[i])
-    sm <- stan_summary(
-      sm_proc_stan_fit,
-      proc_overall_mapping$streamMetabolizer[i]
-    )
-    data.frame(
-      parameter = proc_overall_mapping$parameter[i],
-      model = c("Bob", "streamMetabolizer"),
-      rbind(bob[1, -1, drop = FALSE], sm[1, -1, drop = FALSE]),
-      row.names = NULL
-    )
-  })
-)
-proc_overall_comparison$note <- ifelse(
-  proc_overall_comparison$parameter == "baseline_sigma",
-  paste(
-    "Bob sigma is a per-timestep DO residual SD;",
-    "streamMetabolizer sigma is a process-rate SD"
-  ),
-  NA_character_
-)
-write_output_csv(proc_overall_comparison, "proc_overall_parameter_comparison.csv")
-knitr::kable(proc_overall_comparison, digits = 3)
-```
-
-## Process residuals
-
-`posterior_median()` returns the posterior-median surface for a parameter. Bob
-defines `eta` at all timestamps (with zero residuals at day starts), while
-streamMetabolizer defines 143 within-day transitions for each of 30 days.
-
-```{r}
-#| label: residuals
 posterior_median <- function(fit, parameter, margins) {
   draws <- rstan::extract(fit, pars = parameter, permuted = TRUE)[[parameter]]
   apply(draws, margins, stats::median)
 }
 
-# AR(1) model residuals.
-bob_eta <- posterior_median(bob_fit, "eta", 2)
-bob_eta <- matrix(bob_eta, nrow = ntime, ncol = nday)[-1, , drop = FALSE]
-sm_eta <- posterior_median(sm_stan_fit, "err_proc_acor", c(2, 3))
-
-bob_mu <- posterior_median(bob_fit, "mu", 2)
-sm_mu <- posterior_median(sm_stan_fit, "DO_mod", c(2, 3))
-bob_mu <- matrix(bob_mu, nrow = ntime, ncol = nday)
-
-# IID process-error model residuals.
-bob_proc_eta <- posterior_median(bob_proc_fit, "eta", 2)
-bob_proc_eta <- matrix(
-  bob_proc_eta,
-  nrow = ntime,
-  ncol = nday
-)[-1, , drop = FALSE]
-bob_proc_mu <- posterior_median(bob_proc_fit, "mu", 2)
-bob_proc_mu <- matrix(bob_proc_mu, nrow = ntime, ncol = nday)
-sm_proc_mu <- posterior_median(
-  sm_proc_stan_fit,
-  "DO_mod_partial",
-  c(2, 3)
-)
-sm_proc_eta <- matrix(gallatin$oxy, nrow = ntime, ncol = nday) - sm_proc_mu
-sm_proc_eta <- sm_proc_eta[-1, , drop = FALSE]
-
-residual_comparison <- data.frame(
-  date = rep(sort(unique(gallatin$date)), each = ntime - 1),
-  timestep = rep(2:ntime, times = nday),
-  bob_eta = as.vector(bob_eta),
-  sm_eta = as.vector(sm_eta)
-)
-write_output_csv(residual_comparison, "process_residual_comparison.csv")
-
-proc_residual_comparison <- data.frame(
-  date = rep(sort(unique(gallatin$date)), each = ntime - 1),
-  timestep = rep(2:ntime, times = nday),
-  bob_eta = as.vector(bob_proc_eta),
-  sm_eta = as.vector(sm_proc_eta)
-)
-write_output_csv(proc_residual_comparison, "proc_residual_comparison.csv")
-
-head(residual_comparison)
-```
-
-## Fit metrics
-
-One-step DO RMSE, the correlation between the two models' within-day residuals,
-and each model's lag-1 residual autocorrelation.
-
-```{r}
-#| label: fit-metrics
 rmse <- function(observed, predicted) {
   sqrt(mean((observed - predicted)^2, na.rm = TRUE))
 }
-fit_metrics <- data.frame(
-  metric = c(
-    "one_step_DO_RMSE",
-    "within_day_residual_correlation",
-    "within_day_residual_lag1_ACF"
-  ),
-  bob = c(
-    rmse(gallatin$oxy, as.vector(bob_mu)),
-    stats::cor(as.vector(bob_eta), as.vector(sm_eta)),
-    unname(stats::acf(as.vector(bob_eta), plot = FALSE, lag.max = 1)$acf[2])
-  ),
-  streamMetabolizer = c(
-    rmse(gallatin$oxy, as.vector(sm_mu)),
-    stats::cor(as.vector(bob_eta), as.vector(sm_eta)),
-    unname(stats::acf(as.vector(sm_eta), plot = FALSE, lag.max = 1)$acf[2])
-  )
-)
-write_output_csv(fit_metrics, "fit_metrics.csv")
 
-proc_fit_metrics <- data.frame(
-  metric = c(
-    "one_step_DO_RMSE",
-    "within_day_residual_correlation",
-    "within_day_residual_lag1_ACF"
-  ),
-  bob = c(
-    rmse(gallatin$oxy, as.vector(bob_proc_mu)),
-    stats::cor(as.vector(bob_proc_eta), as.vector(sm_proc_eta)),
-    unname(
-      stats::acf(
-        as.vector(bob_proc_eta),
-        plot = FALSE,
-        lag.max = 1
-      )$acf[2]
-    )
-  ),
-  streamMetabolizer = c(
-    rmse(gallatin$oxy, as.vector(sm_proc_mu)),
-    stats::cor(as.vector(bob_proc_eta), as.vector(sm_proc_eta)),
-    unname(
-      stats::acf(
-        as.vector(sm_proc_eta),
-        plot = FALSE,
-        lag.max = 1
-      )$acf[2]
-    )
-  )
-)
-write_output_csv(proc_fit_metrics, "proc_fit_metrics.csv")
-```
+lag1_acf <- function(x) {
+  unname(stats::acf(as.vector(x), plot = FALSE, lag.max = 1)$acf[2])
+}
 
-::: {.panel-tabset}
-
-### AR(1) model
-
-```{r}
-#| label: fit-metrics-ar-table
-knitr::kable(fit_metrics, digits = 4)
-```
-
-### IID process-error model
-
-```{r}
-#| label: fit-metrics-proc-table
-knitr::kable(proc_fit_metrics, digits = 4)
-```
-
-:::
-
-## Sampler diagnostics
-
-Divergent transitions, the maximum `Rhat`, and the minimum effective sample size
-across the key parameters of each model.
-
-```{r}
-#| label: diagnostics
 sampler_diagnostics <- function(fit, model, parameters) {
   sampler <- rstan::get_sampler_params(fit, inc_warmup = FALSE)
   divergences <- sum(vapply(
@@ -834,10 +502,7 @@ sampler_diagnostics <- function(fit, model, parameters) {
     function(x) sum(x[, "divergent__"]),
     numeric(1)
   ))
-  selected <- rstan::summary(
-    fit,
-    pars = parameters
-  )$summary
+  selected <- rstan::summary(fit, pars = parameters)$summary
   data.frame(
     model = model,
     divergences = divergences,
@@ -845,145 +510,109 @@ sampler_diagnostics <- function(fit, model, parameters) {
     min_n_eff = min(selected[, "n_eff"], na.rm = TRUE)
   )
 }
-diagnostics <- rbind(
-  sampler_diagnostics(
-    bob_fit,
-    "Bob",
-    c("GPP", "ER", "K", "phi", "sigproc", "alpha")
-  ),
-  sampler_diagnostics(
-    sm_stan_fit,
-    "streamMetabolizer",
-    c(
-      "GPP_daily",
-      "ER_daily",
-      "K600_daily",
-      "err_proc_acor_phi",
-      "err_proc_acor_sigma",
-      "err_proc_acor_light_alpha"
-    )
-  )
-)
-write_output_csv(diagnostics, "sampler_diagnostics.csv")
 
-proc_diagnostics <- rbind(
-  sampler_diagnostics(
-    bob_proc_fit,
-    "Bob",
-    c("GPP", "ER", "K", "sigproc")
-  ),
-  sampler_diagnostics(
-    sm_proc_stan_fit,
-    "streamMetabolizer",
-    c("GPP_daily", "ER_daily", "K600_daily", "err_proc_iid_sigma")
-  )
-)
-write_output_csv(proc_diagnostics, "proc_sampler_diagnostics.csv")
+# Wide table of daily posterior medians, one column per model and parameter.
+daily_medians_wide <- function(comparison) {
+  wide <- data.frame(date = sort(unique(gallatin$date)))
+  for (parameter in c("GPP", "ER", "K600")) {
+    parameter_data <- comparison[comparison$parameter == parameter, ]
+    wide[[paste0("bob_", parameter)]] <- parameter_data$bob_median
+    wide[[paste0("sm_", parameter)]] <- parameter_data$sm_median
+  }
+  wide
+}
 ```
 
-::: {.panel-tabset}
-
-### AR(1) model
+Shared plot theme, colors, and plot builders. Every plot builder takes a `subtitle`, which `model_subtitle()` fills with the streamMetabolizer model name and Bob's Stan file.
 
 ```{r}
-#| label: diagnostics-ar-table
-knitr::kable(diagnostics, digits = 3)
-```
-
-### IID process-error model
-
-```{r}
-#| label: diagnostics-proc-table
-knitr::kable(proc_diagnostics, digits = 3)
-```
-
-:::
-
-## Figures
-
-Shared theme, colors, and the derived data frames used across the figures.
-These recreate the plots in `metab_proc_err/compare_streamMetabolizer.R` with
-ggplot2, then add the direct residual and AR diagnostics used by this analysis.
-
-```{r}
-#| label: plot-setup
+#| label: plot-helpers
 plot_theme <- ggplot2::theme_bw(base_size = 11) +
   ggplot2::theme(
     legend.position = "bottom",
-    panel.grid.minor = ggplot2::element_blank()
+    panel.grid.minor = ggplot2::element_blank(),
+    plot.subtitle = ggplot2::element_text(size = 9, color = "grey30")
   )
 model_colors <- c(
   Bob = "#D55E00",
   streamMetabolizer = "#0072B2",
   observed = "#222222"
 )
-
-daily_dates <- sort(unique(gallatin$date))
-daily_wide <- data.frame(date = daily_dates)
-for (parameter in c("GPP", "ER", "K600")) {
-  parameter_data <- daily_comparison[
-    daily_comparison$parameter == parameter,
-  ]
-  daily_wide[[paste0("bob_", parameter)]] <- parameter_data$bob_median
-  daily_wide[[paste0("sm_", parameter)]] <- parameter_data$sm_median
-}
-
-proc_daily_wide <- data.frame(date = daily_dates)
-for (parameter in c("GPP", "ER", "K600")) {
-  parameter_data <- proc_daily_comparison[
-    proc_daily_comparison$parameter == parameter,
-  ]
-  proc_daily_wide[[paste0("bob_", parameter)]] <- parameter_data$bob_median
-  proc_daily_wide[[paste0("sm_", parameter)]] <- parameter_data$sm_median
-}
-
-do_plot_data <- rbind(
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = gallatin$oxy,
-    model = "observed"
-  ),
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = as.vector(bob_mu),
-    model = "Bob"
-  ),
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = as.vector(sm_mu),
-    model = "streamMetabolizer"
-  )
+do_ylab <- expression(
+  DO ~ (mg ~ L^{
+    -1
+  })
+)
+metab_ylab <- expression(
+  g ~ O[2] ~ m^{
+    -2
+  } ~ d^{
+    -1
+  }
+)
+k600_lab <- expression(
+  K[600] ~ (d^{
+    -1
+  })
 )
 
-proc_do_plot_data <- rbind(
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = gallatin$oxy,
-    model = "observed"
-  ),
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = as.vector(bob_proc_mu),
-    model = "Bob"
-  ),
-  data.frame(
-    solar.time = gallatin$solar.time,
-    DO = as.vector(sm_proc_mu),
-    model = "streamMetabolizer"
+model_subtitle <- function(sm_model = NULL, bob_file = NULL) {
+  paste(
+    c(
+      if (!is.null(sm_model)) {
+        paste("streamMetabolizer:", paste(sm_model, collapse = " and "))
+      },
+      if (!is.null(bob_file)) paste("Bob:", basename(bob_file))
+    ),
+    collapse = "  |  "
   )
-)
+}
 
-model_scatter_plot <- function(data, model, x, y, xlab, ylab, title) {
-  ggplot2::ggplot(
+# With `fit_lm = TRUE`, add a linear fit with its 95% band and label the plot
+# with the fit's R².
+model_scatter_plot <- function(
+  data,
+  model,
+  x,
+  y,
+  xlab,
+  ylab,
+  title,
+  subtitle,
+  fit_lm = FALSE
+) {
+  plot <- ggplot2::ggplot(
     data,
     ggplot2::aes(x = .data[[x]], y = .data[[y]])
-  ) +
+  )
+  if (fit_lm) {
+    r2 <- summary(stats::lm(data[[y]] ~ data[[x]]))$r.squared
+    plot <- plot +
+      ggplot2::geom_smooth(
+        method = "lm",
+        formula = y ~ x,
+        color = model_colors[[model]],
+        fill = model_colors[[model]],
+        alpha = 0.15,
+        linewidth = 0.7
+      ) +
+      ggplot2::annotate(
+        "text",
+        x = -Inf,
+        y = Inf,
+        label = sprintf("italic(R)^2 == %.2f", r2),
+        parse = TRUE,
+        hjust = -0.2,
+        vjust = 1.5
+      )
+  }
+  plot +
     ggplot2::geom_point(
       size = 1.7,
       alpha = 0.8,
       color = model_colors[[model]]
     ) +
-    ggplot2::labs(title = title, x = xlab, y = ylab) +
+    ggplot2::labs(title = title, subtitle = subtitle, x = xlab, y = ylab) +
     plot_theme
 }
 
@@ -992,7 +621,8 @@ parameter_comparison_plot <- function(
   parameter,
   xlab,
   ylab,
-  title
+  title,
+  subtitle
 ) {
   plot_data <- comparison_data[comparison_data$parameter == parameter, ]
   lim <- range(c(plot_data$bob_median, plot_data$sm_median), finite = TRUE)
@@ -1012,73 +642,789 @@ parameter_comparison_plot <- function(
       color = model_colors[["streamMetabolizer"]]
     ) +
     ggplot2::coord_equal(xlim = lim, ylim = lim) +
-    ggplot2::labs(title = title, x = xlab, y = ylab) +
+    ggplot2::labs(title = title, subtitle = subtitle, x = xlab, y = ylab) +
+    plot_theme
+}
+
+# Daily GPP and ER posterior medians with 95% intervals over time, Bob's model
+# and streamMetabolizer's on the same axes.
+metabolism_timeseries_plot <- function(comparison_data, title, subtitle) {
+  plot_data <- comparison_data[comparison_data$parameter %in% c("GPP", "ER"), ]
+  plot_data <- rbind(
+    data.frame(
+      date = plot_data$date,
+      parameter = plot_data$parameter,
+      model = "Bob",
+      estimate = plot_data$bob_median,
+      lower = plot_data$bob_lower,
+      upper = plot_data$bob_upper
+    ),
+    data.frame(
+      date = plot_data$date,
+      parameter = plot_data$parameter,
+      model = "streamMetabolizer",
+      estimate = plot_data$sm_median,
+      lower = plot_data$sm_lower,
+      upper = plot_data$sm_upper
+    )
+  )
+  ggplot2::ggplot(
+    plot_data,
+    ggplot2::aes(
+      x = date,
+      y = estimate,
+      ymin = lower,
+      ymax = upper,
+      color = model,
+      fill = model
+    )
+  ) +
+    ggplot2::geom_ribbon(alpha = 0.12, color = NA) +
+    ggplot2::geom_line(linewidth = 0.55) +
+    ggplot2::geom_point(size = 0.8) +
+    ggplot2::facet_wrap(~parameter, ncol = 1, scales = "free_y") +
+    ggplot2::scale_color_manual(values = model_colors) +
+    ggplot2::scale_fill_manual(values = model_colors) +
+    ggplot2::labs(
+      title = title,
+      subtitle = subtitle,
+      x = NULL,
+      y = metab_ylab,
+      color = NULL,
+      fill = NULL
+    ) +
     plot_theme
 }
 ```
 
-### AR(1) model figures
+## State-space model (observation and process error)
 
-Dissolved oxygen observations and one-step predictions — the analog of
-`plot_DO_preds(predict_DO(sm_fit))`.
+Bob's `compare_streamMetabolizer.R` starts with state-space models, which have both IID observation error and IID process error, "because that is the usual approach with sM".
+
+### Fit the streamMetabolizer state-space model
+
+This is the model from Bob's script, `mm_name(type = "bayes", pool_K600 = "normal", err_obs_iid = TRUE, err_proc_iid = TRUE)`, which uses streamMetabolizer's defaults: the trapezoid ODE method with reaeration from the modeled DO state. Bob's script sets only the K600 priors; here the GPP and ER priors are also matched to his Stan file. The observation- and process-error SD priors stay at streamMetabolizer's defaults, as in his script.
 
 ```{r}
-#| label: fig-do-predictions
-#| fig-cap: "Dissolved oxygen observations and one-step predictions."
-plot_do_predictions <- ggplot2::ggplot(
-  do_plot_data,
+#| label: sm-oipi-specs
+sm_oipi_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = TRUE,
+  err_proc_iid = TRUE
+)
+sm_oipi_specs <- sm_specs(sm_oipi_model_name)
+sm_oipi_model_name
+```
+
+```{r}
+#| label: fit-sm-oipi
+#| cache: true
+#| cache.extra: !expr cache_key(sm_oipi_specs, sm_data, readLines(mm_locate_filename(sm_oipi_model_name)))
+sm_oipi_fit <- metab(
+  specs = sm_oipi_specs,
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall comparison")
+)
+sm_oipi_stan_fit <- get_stanfit(sm_oipi_fit)
+```
+
+### streamMetabolizer state-space results
+
+DO predictions and daily metabolism, as `plot_DO_preds()` and `plot_metab_preds()` draw them.
+
+```{r}
+#| label: fig-oipi-sm-preds
+#| fig-cap: "streamMetabolizer state-space model: DO and metabolism predictions."
+oipi_subtitle_sm <- model_subtitle(sm_model = sm_oipi_model_name)
+plot_oipi_do_preds <- plot_DO_preds(predict_DO(sm_oipi_fit)) +
+  ggplot2::labs(
+    title = "State-space model: DO predictions",
+    subtitle = oipi_subtitle_sm
+  )
+plot_oipi_metab_preds <- plot_metab_preds(predict_metab(sm_oipi_fit)) +
+  ggplot2::labs(
+    title = "State-space model: daily metabolism",
+    subtitle = oipi_subtitle_sm
+  )
+plot_oipi_do_preds
+plot_oipi_metab_preds
+```
+
+Daily GPP versus ER, and K600 versus ER. Covarying K600 and ER is an equifinality warning, so every K600-versus-ER plot shows a linear fit, with its 95% band and R².
+
+```{r}
+#| label: fig-oipi-sm-scatter
+#| fig-cap: "streamMetabolizer state-space model: GPP vs. ER and K600 vs. ER."
+#| fig-height: 4
+sm_oipi_params <- get_params(sm_oipi_fit, uncertainty = "ci")
+plot_oipi_sm_gpp_er <- model_scatter_plot(
+  sm_oipi_params,
+  "streamMetabolizer",
+  "GPP.daily",
+  "ER.daily",
+  "GPP",
+  "ER",
+  "State-space model: daily GPP versus ER",
+  oipi_subtitle_sm
+)
+plot_oipi_sm_k_er <- model_scatter_plot(
+  sm_oipi_params,
+  "streamMetabolizer",
+  "K600.daily",
+  "ER.daily",
+  k600_lab,
+  "ER",
+  expression(paste("State-space model: daily ", K[600], " versus ER")),
+  oipi_subtitle_sm,
+  fit_lm = TRUE
+)
+plot_oipi_sm_gpp_er
+plot_oipi_sm_k_er
+```
+
+Convergence (`Rhat`) of the overall parameters, posterior summaries of the pooling and error SDs, and mean daily GPP and ER.
+
+```{r}
+#| label: oipi-sm-summary
+sm_oipi_overall <- get_fit(sm_oipi_fit)$overall
+knitr::kable(
+  sm_oipi_overall[, grepl("Rhat$", names(sm_oipi_overall)), drop = FALSE],
+  digits = 3
+)
+knitr::kable(
+  do.call(
+    rbind,
+    lapply(
+      c("K600_daily_sdlog", "err_obs_iid_sigma", "err_proc_iid_sigma"),
+      stan_summary,
+      fit = sm_oipi_stan_fit
+    )
+  ),
+  digits = 3
+)
+knitr::kable(
+  data.frame(
+    mean_GPP = mean(sm_oipi_params$GPP.daily, na.rm = TRUE),
+    mean_ER = mean(sm_oipi_params$ER.daily, na.rm = TRUE)
+  ),
+  digits = 3
+)
+```
+
+### Fit Bob's state-space model
+
+Bob's homemade state-space model, `metab_oipi_2.stan`, estimates a latent DO state at every timestep. He notes that it struggles to converge.
+
+```{r}
+#| label: fit-bob-oipi
+#| cache: true
+#| cache.extra: !expr cache_key(readLines(bob_oipi_stan_file), bob_data)
+bob_oipi_fit <- fit_bob_model(bob_oipi_stan_file, "bob_metab_oipi_2")
+```
+
+```{r}
+#| label: oipi-comparison
+oipi_daily_comparison <- daily_parameter_comparison(
+  bob_oipi_fit,
+  sm_oipi_stan_fit
+)
+
+oipi_overall_comparison <- overall_comparison(
+  bob_oipi_fit,
+  sm_oipi_stan_fit,
+  data.frame(
+    parameter = c("K_meanlog", "K_sdlog", "obs_sigma", "proc_sigma"),
+    bob = c("Kmean", "Ksd", "sigobs", "sigproc"),
+    streamMetabolizer = c(
+      "K600_daily_predlog",
+      "K600_daily_sdlog",
+      "err_obs_iid_sigma",
+      "err_proc_iid_sigma"
+    )
+  )
+)
+
+oipi_diagnostics <- rbind(
+  sampler_diagnostics(
+    bob_oipi_fit,
+    "Bob",
+    c("GPP", "ER", "K", "Ksd", "sigproc", "sigobs")
+  ),
+  sampler_diagnostics(
+    sm_oipi_stan_fit,
+    "streamMetabolizer",
+    c(
+      "GPP_daily",
+      "ER_daily",
+      "K600_daily",
+      "K600_daily_sdlog",
+      "err_obs_iid_sigma",
+      "err_proc_iid_sigma"
+    )
+  )
+)
+```
+
+Overall parameters and sampler diagnostics. Bob's `sigproc` is a per-timestep DO SD, while streamMetabolizer's `err_proc_iid_sigma` is a process-rate SD, so the raw process-error SDs aren't directly comparable.
+
+```{r}
+#| label: oipi-tables
+knitr::kable(oipi_overall_comparison, digits = 3)
+knitr::kable(oipi_diagnostics, digits = 3)
+```
+
+Bob's K600 versus ER, then Bob's daily GPP and K600 against streamMetabolizer's (dashed 1:1 line).
+
+```{r}
+#| label: fig-oipi-comparison
+#| fig-cap: "State-space models: Bob's K600 vs. ER, and daily GPP and K600, Bob vs. streamMetabolizer."
+#| fig-height: 4
+oipi_subtitle <- model_subtitle(sm_oipi_model_name, bob_oipi_stan_file)
+oipi_wide <- daily_medians_wide(oipi_daily_comparison)
+plot_oipi_bob_k_er <- model_scatter_plot(
+  oipi_wide,
+  "Bob",
+  "bob_K600",
+  "bob_ER",
+  k600_lab,
+  "ER",
+  expression(paste("State-space model, Bob: ", K[600], " versus ER")),
+  oipi_subtitle,
+  fit_lm = TRUE
+)
+plot_oipi_gpp_comparison <- parameter_comparison_plot(
+  oipi_daily_comparison,
+  "GPP",
+  "Bob GPP",
+  "streamMetabolizer GPP",
+  "State-space model: daily GPP comparison",
+  oipi_subtitle
+)
+plot_oipi_k_comparison <- parameter_comparison_plot(
+  oipi_daily_comparison,
+  "K600",
+  expression(paste("Bob ", K[600])),
+  expression(paste("streamMetabolizer ", K[600])),
+  expression(paste("State-space model: daily ", K[600], " comparison")),
+  oipi_subtitle
+)
+plot_oipi_bob_k_er
+plot_oipi_gpp_comparison
+plot_oipi_k_comparison
+```
+
+```{r}
+#| label: fig-oipi-metabolism-timeseries
+#| fig-cap: "State-space models: daily GPP and ER with 95% intervals, Bob vs. streamMetabolizer."
+plot_oipi_metabolism_timeseries <- metabolism_timeseries_plot(
+  oipi_daily_comparison,
+  "State-space model: daily metabolism estimates",
+  oipi_subtitle
+)
+plot_oipi_metabolism_timeseries
+```
+
+### Convergence of the state-space models
+
+In his script Bob notes that the streamMetabolizer state-space model's "obs error does not converge", and that his own state-space model has "process and obs error struggling to converge". Both models estimate an observation-error SD and a process-error SD from the same DO residuals. The two can trade off against each other, so the data identify them poorly. The overall-parameter table above gives their `Rhat` and effective sample sizes. The plots below show the same thing directly: trace plots of the error SDs and K600 pooling parameters, and the joint posterior draws of the two error SDs, colored by chain. Chains that wander, or that sit in different places, are what poor convergence looks like.
+
+```{r}
+#| label: fig-oipi-convergence
+#| fig-cap: "State-space models: trace plots of the error SDs and K600 pooling parameters, and joint draws of the observation- and process-error SDs by chain."
+bob_oipi_trace_pars <- c("sigobs", "sigproc", "Kmean", "Ksd")
+sm_oipi_trace_pars <- c(
+  "err_obs_iid_sigma",
+  "err_proc_iid_sigma",
+  "K600_daily_predlog",
+  "K600_daily_sdlog"
+)
+plot_oipi_bob_trace <- rstan::traceplot(
+  bob_oipi_fit,
+  pars = bob_oipi_trace_pars,
+  nrow = 2
+) +
+  ggplot2::labs(
+    title = "State-space model, Bob: trace plots",
+    subtitle = model_subtitle(bob_file = bob_oipi_stan_file)
+  ) +
+  plot_theme
+plot_oipi_sm_trace <- rstan::traceplot(
+  sm_oipi_stan_fit,
+  pars = sm_oipi_trace_pars,
+  nrow = 2
+) +
+  ggplot2::labs(
+    title = "State-space model, streamMetabolizer: trace plots",
+    subtitle = model_subtitle(sm_model = sm_oipi_model_name)
+  ) +
+  plot_theme
+
+# Posterior draws of two parameters, one point per draw, colored by chain.
+error_sd_draws <- function(fit, pars) {
+  draws <- as.array(fit, pars = pars)
+  data.frame(
+    chain = factor(rep(seq_len(dim(draws)[2]), each = dim(draws)[1])),
+    obs_sd = as.vector(draws[, , pars[1]]),
+    proc_sd = as.vector(draws[, , pars[2]])
+  )
+}
+error_sd_plot <- function(data, xlab, ylab, title, subtitle) {
+  ggplot2::ggplot(data, ggplot2::aes(x = obs_sd, y = proc_sd, color = chain)) +
+    ggplot2::geom_point(size = 0.6, alpha = 0.4) +
+    ggplot2::labs(
+      title = title,
+      subtitle = subtitle,
+      x = xlab,
+      y = ylab,
+      color = "Chain"
+    ) +
+    plot_theme
+}
+plot_oipi_bob_error_sds <- error_sd_plot(
+  error_sd_draws(bob_oipi_fit, c("sigobs", "sigproc")),
+  "sigobs (observation-error SD)",
+  "sigproc (process-error SD)",
+  "State-space model, Bob: observation- vs. process-error SD",
+  model_subtitle(bob_file = bob_oipi_stan_file)
+)
+plot_oipi_sm_error_sds <- error_sd_plot(
+  error_sd_draws(
+    sm_oipi_stan_fit,
+    c("err_obs_iid_sigma", "err_proc_iid_sigma")
+  ),
+  "err_obs_iid_sigma (observation-error SD)",
+  "err_proc_iid_sigma (process-error SD)",
+  "State-space model, streamMetabolizer: observation- vs. process-error SD",
+  model_subtitle(sm_model = sm_oipi_model_name)
+)
+
+plot_oipi_bob_trace
+plot_oipi_sm_trace
+plot_oipi_bob_error_sds
+plot_oipi_sm_error_sds
+```
+
+## Process-error model (IID)
+
+Next, drop observation error and fits process-error-only models.
+
+### Fit the streamMetabolizer IID process-error model
+
+The model from Bob's script, `mm_name(type = "bayes", pool_K600 = "normal", err_obs_iid = FALSE, err_proc_iid = TRUE)`, again uses streamMetabolizer's defaults: the trapezoid ODE method with reaeration from the modeled DO. Like Bob's `metab_pi_2.stan`, it predicts each observation one step from the previous observation; Bob's model takes an Euler step and this one a trapezoid step. (Before the trapezoid fix described in [Trapezoid fixes](#trapezoid-fixes), this model ran free from each day's first observation.) The process-error SD prior stays at streamMetabolizer's default.
+
+```{r}
+#| label: sm-pi-specs
+sm_pi_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = FALSE,
+  err_proc_iid = TRUE
+)
+sm_pi_specs <- sm_specs(sm_pi_model_name)
+sm_pi_specs <- revise(
+  sm_pi_specs,
+  params_out = union(sm_pi_specs$params_out, "DO_mod_partial")
+)
+sm_pi_model_name
+```
+
+```{r}
+#| label: fit-sm-pi
+#| cache: true
+#| cache.extra: !expr cache_key(sm_pi_specs, sm_data, readLines(mm_locate_filename(sm_pi_model_name)))
+sm_pi_fit <- metab(
+  specs = sm_pi_specs,
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall process comparison")
+)
+sm_pi_stan_fit <- get_stanfit(sm_pi_fit)
+```
+
+Daily GPP versus ER, and K600 versus ER.
+
+```{r}
+#| label: fig-pi-sm-scatter
+#| fig-cap: "streamMetabolizer IID process-error model: GPP vs. ER and K600 vs. ER."
+#| fig-height: 4
+pi_subtitle_sm <- model_subtitle(sm_model = sm_pi_model_name)
+sm_pi_params <- get_params(sm_pi_fit, uncertainty = "ci")
+plot_pi_sm_gpp_er <- model_scatter_plot(
+  sm_pi_params,
+  "streamMetabolizer",
+  "GPP.daily",
+  "ER.daily",
+  "GPP",
+  "ER",
+  "IID process error: daily GPP versus ER",
+  pi_subtitle_sm
+)
+plot_pi_sm_k_er <- model_scatter_plot(
+  sm_pi_params,
+  "streamMetabolizer",
+  "K600.daily",
+  "ER.daily",
+  k600_lab,
+  "ER",
+  expression(paste("IID process error: daily ", K[600], " versus ER")),
+  pi_subtitle_sm,
+  fit_lm = TRUE
+)
+plot_pi_sm_gpp_er
+plot_pi_sm_k_er
+```
+
+### Fit Bob's IID process-error model
+
+```{r}
+#| label: fit-bob-pi
+#| cache: true
+#| cache.extra: !expr cache_key(readLines(bob_pi_stan_file), bob_data)
+bob_pi_fit <- fit_bob_model(bob_pi_stan_file, "bob_metab_pi_2")
+```
+
+```{r}
+#| label: pi-comparison
+pi_daily_comparison <- daily_parameter_comparison(bob_pi_fit, sm_pi_stan_fit)
+
+pi_overall_comparison <- overall_comparison(
+  bob_pi_fit,
+  sm_pi_stan_fit,
+  data.frame(
+    parameter = c("K_meanlog", "K_sdlog", "proc_sigma"),
+    bob = c("Kmean", "Ksd", "sigproc"),
+    streamMetabolizer = c(
+      "K600_daily_predlog",
+      "K600_daily_sdlog",
+      "err_proc_iid_sigma"
+    )
+  )
+)
+
+pi_diagnostics <- rbind(
+  sampler_diagnostics(
+    bob_pi_fit,
+    "Bob",
+    c("GPP", "ER", "K", "Ksd", "Kmean", "sigproc")
+  ),
+  sampler_diagnostics(
+    sm_pi_stan_fit,
+    "streamMetabolizer",
+    c(
+      "GPP_daily",
+      "ER_daily",
+      "K600_daily",
+      "K600_daily_sdlog",
+      "err_proc_iid_sigma"
+    )
+  )
+)
+```
+
+Overall parameters and sampler diagnostics. As above, the two `proc_sigma` values are in different units.
+
+```{r}
+#| label: pi-tables
+knitr::kable(pi_overall_comparison, digits = 3)
+knitr::kable(pi_diagnostics, digits = 3)
+```
+
+Daily GPP and K600, Bob against streamMetabolizer (dashed 1:1 line), shown two ways:
+
+1. **Same model:** Bob's IID process-error model against streamMetabolizer's. With the error model held the same, differences come from the implementations.
+2. **As in Bob's script:** Bob's IID process-error model against streamMetabolizer's *state-space* model. This asks whether his process-error estimates agree with the package's usual model, but differences mix the error model and the implementation.
+
+```{r}
+#| label: fig-pi-comparison
+#| fig-cap: "IID process-error models: daily GPP and K600, Bob vs. streamMetabolizer."
+#| fig-height: 4
+pi_subtitle <- model_subtitle(sm_pi_model_name, bob_pi_stan_file)
+plot_pi_gpp_comparison <- parameter_comparison_plot(
+  pi_daily_comparison,
+  "GPP",
+  "Bob GPP",
+  "streamMetabolizer GPP",
+  "IID process error: daily GPP comparison",
+  pi_subtitle
+)
+plot_pi_k_comparison <- parameter_comparison_plot(
+  pi_daily_comparison,
+  "K600",
+  expression(paste("Bob ", K[600])),
+  expression(paste("streamMetabolizer ", K[600])),
+  expression(paste("IID process error: daily ", K[600], " comparison")),
+  pi_subtitle
+)
+plot_pi_gpp_comparison
+plot_pi_k_comparison
+```
+
+```{r}
+#| label: fig-pi-metabolism-timeseries
+#| fig-cap: "IID process-error models: daily GPP and ER with 95% intervals, Bob vs. streamMetabolizer."
+plot_pi_metabolism_timeseries <- metabolism_timeseries_plot(
+  pi_daily_comparison,
+  "IID process error: daily metabolism estimates",
+  pi_subtitle
+)
+plot_pi_metabolism_timeseries
+```
+
+```{r}
+#| label: fig-pi-vs-oipi-comparison
+#| fig-cap: "Bob's IID process-error model vs. the streamMetabolizer state-space model: daily GPP and K600, as in Bob's script."
+#| fig-height: 4
+pi_vs_oipi_daily_comparison <- daily_parameter_comparison(
+  bob_pi_fit,
+  sm_oipi_stan_fit
+)
+pi_vs_oipi_subtitle <- model_subtitle(sm_oipi_model_name, bob_pi_stan_file)
+plot_pi_vs_oipi_gpp_comparison <- parameter_comparison_plot(
+  pi_vs_oipi_daily_comparison,
+  "GPP",
+  "Bob GPP (IID process error)",
+  "streamMetabolizer GPP (state space)",
+  "Bob IID process error vs. streamMetabolizer state space: daily GPP",
+  pi_vs_oipi_subtitle
+)
+plot_pi_vs_oipi_k_comparison <- parameter_comparison_plot(
+  pi_vs_oipi_daily_comparison,
+  "K600",
+  expression(paste("Bob ", K[600], " (IID process error)")),
+  expression(paste("streamMetabolizer ", K[600], " (state space)")),
+  expression(paste(
+    "Bob IID process error vs. streamMetabolizer state space: daily ",
+    K[600]
+  )),
+  pi_vs_oipi_subtitle
+)
+plot_pi_vs_oipi_gpp_comparison
+plot_pi_vs_oipi_k_comparison
+```
+
+```{r}
+#| label: fig-pi-vs-oipi-metabolism-timeseries
+#| fig-cap: "Bob's IID process-error model vs. the streamMetabolizer state-space model: daily GPP and ER with 95% intervals."
+plot_pi_vs_oipi_metabolism_timeseries <- metabolism_timeseries_plot(
+  pi_vs_oipi_daily_comparison,
+  "Bob IID process error vs. streamMetabolizer state space: daily metabolism estimates",
+  pi_vs_oipi_subtitle
+)
+plot_pi_vs_oipi_metabolism_timeseries
+```
+
+### Reaeration from modeled vs. observed DO
+
+Bob writes that the "proc error model in sM are not working well at all, no idea what is going on there". The model his script builds, `b_Kn_pi_tr_plrckm.stan`, uses two `mm_name()` defaults: the trapezoid ODE method and `deficit_src = "DO_mod"`. With that combination, the generated Stan code never conditioned on the observations after the first one of each day: it integrated one deterministic DO trajectory per day and scored every observation against it with the SD of a single timestep of process error. That was a bug in `mm_generate_mcmc_file()`, now fixed; [Trapezoid fixes](#trapezoid-fixes) fits the original model to show it.
+
+With the fix, both `deficit_src` variants step from the previous observation. They differ only in the DO used for the reaeration deficit at the start of each step: the modeled DO (`b_Kn_pi_tr_plrckm.stan`) or the observed DO (`b_Kn_pi_tr_plrcko.stan`). Fitting both shows how much that choice matters.
+
+The DO model in each streamMetabolizer Stan file:
+
+```{r}
+#| label: pi-do-model-code
+print_do_model <- function(model_name) {
+  lines <- readLines(mm_locate_filename(model_name))
+  start <- grep("DO_mod_partial\\[i\\+1\\] =", lines)
+  end <- start + grep(";\\s*$", lines[start:length(lines)])[1] - 1
+  cat(paste0("// ", model_name), lines[start:end], sep = "\n")
+}
+sm_pi_ko_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = FALSE,
+  err_proc_iid = TRUE,
+  deficit_src = "DO_obs"
+)
+print_do_model(sm_pi_model_name)
+cat("\n")
+print_do_model(sm_pi_ko_model_name)
+```
+
+```{r}
+#| label: fit-sm-pi-ko
+#| cache: true
+#| cache.extra: !expr cache_key(sm_pi_specs, sm_data, readLines(mm_locate_filename(sm_pi_ko_model_name)))
+sm_pi_ko_fit <- metab(
+  specs = revise(sm_pi_specs, model_name = sm_pi_ko_model_name),
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall process comparison")
+)
+sm_pi_ko_stan_fit <- get_stanfit(sm_pi_ko_fit)
+```
+
+Sampler diagnostics, the process-error SD, and the lag-1 autocorrelation of each model's within-day DO residuals. The likelihood of every model here treats those residuals as independent, so a lag-1 autocorrelation far from 0 means that assumption fails. Each day's first residual is zero by construction and is dropped.
+
+```{r}
+#| label: pi-ko-comparison
+pi_ko_daily_comparison <- daily_parameter_comparison(
+  bob_pi_fit,
+  sm_pi_ko_stan_fit
+)
+
+# Within-day DO residuals (observed minus modeled), one column per day.
+observed_do <- matrix(gallatin$oxy, nrow = ntime, ncol = nday)
+within_day_residuals <- function(predicted) {
+  (observed_do - predicted)[-1, , drop = FALSE]
+}
+bob_pi_mu <- matrix(
+  posterior_median(bob_pi_fit, "mu", 2),
+  nrow = ntime,
+  ncol = nday
+)
+sm_pi_mu <- posterior_median(sm_pi_stan_fit, "DO_mod_partial", c(2, 3))
+sm_pi_ko_mu <- posterior_median(sm_pi_ko_stan_fit, "DO_mod_partial", c(2, 3))
+pi_fit_labels <- c(
+  bob = paste("Bob:", basename(bob_pi_stan_file)),
+  km = paste("streamMetabolizer:", sm_pi_model_name),
+  ko = paste("streamMetabolizer:", sm_pi_ko_model_name)
+)
+pi_residuals <- list(
+  bob = within_day_residuals(bob_pi_mu),
+  km = within_day_residuals(sm_pi_mu),
+  ko = within_day_residuals(sm_pi_ko_mu)
+)
+
+pi_diagnosis <- rbind(
+  sampler_diagnostics(
+    bob_pi_fit,
+    pi_fit_labels[["bob"]],
+    c("GPP", "ER", "K", "Ksd", "Kmean", "sigproc")
+  ),
+  sampler_diagnostics(
+    sm_pi_stan_fit,
+    pi_fit_labels[["km"]],
+    c("GPP_daily", "ER_daily", "K600_daily", "K600_daily_sdlog", "err_proc_iid_sigma")
+  ),
+  sampler_diagnostics(
+    sm_pi_ko_stan_fit,
+    pi_fit_labels[["ko"]],
+    c("GPP_daily", "ER_daily", "K600_daily", "K600_daily_sdlog", "err_proc_iid_sigma")
+  )
+)
+pi_diagnosis$process_sd_median <- c(
+  stan_summary(bob_pi_fit, "sigproc")$median,
+  stan_summary(sm_pi_stan_fit, "err_proc_iid_sigma")$median,
+  stan_summary(sm_pi_ko_stan_fit, "err_proc_iid_sigma")$median
+)
+pi_diagnosis$DO_RMSE <- vapply(
+  pi_residuals,
+  function(x) sqrt(mean(x^2)),
+  numeric(1)
+)
+pi_diagnosis$residual_lag1_ACF <- vapply(pi_residuals, lag1_acf, numeric(1))
+knitr::kable(pi_diagnosis, digits = 3)
+```
+
+Bob's `sigproc` is a per-timestep DO SD, while `err_proc_iid_sigma` is a process-rate SD, so compare the process SDs only between the two streamMetabolizer models.
+
+```{r}
+#| label: fig-pi-diagnosis
+#| fig-cap: "IID process-error models: DO predictions over the first three days, residual autocorrelation, and daily metabolism from Bob's model and the two streamMetabolizer variants."
+pi_colors <- setNames(
+  c(model_colors[["Bob"]], model_colors[["streamMetabolizer"]], "#009E73"),
+  pi_fit_labels
+)
+pi_subtitle_all <- model_subtitle(
+  c(sm_pi_model_name, sm_pi_ko_model_name),
+  bob_pi_stan_file
+)
+show_rows <- seq_len(3 * ntime)
+pi_do_data <- rbind(
+  data.frame(
+    solar.time = gallatin$solar.time[show_rows],
+    DO = as.vector(bob_pi_mu)[show_rows],
+    model = pi_fit_labels[["bob"]]
+  ),
+  data.frame(
+    solar.time = gallatin$solar.time[show_rows],
+    DO = as.vector(sm_pi_mu)[show_rows],
+    model = pi_fit_labels[["km"]]
+  ),
+  data.frame(
+    solar.time = gallatin$solar.time[show_rows],
+    DO = as.vector(sm_pi_ko_mu)[show_rows],
+    model = pi_fit_labels[["ko"]]
+  )
+)
+plot_pi_do_first_three_days <- ggplot2::ggplot(
+  pi_do_data,
   ggplot2::aes(x = solar.time, y = DO, color = model)
 ) +
-  ggplot2::geom_line(
-    data = do_plot_data[do_plot_data$model != "observed", ],
-    linewidth = 0.35
-  ) +
   ggplot2::geom_point(
-    data = do_plot_data[do_plot_data$model == "observed", ],
-    size = 0.25,
-    alpha = 0.5
+    data = data.frame(
+      solar.time = gallatin$solar.time[show_rows],
+      DO = gallatin$oxy[show_rows]
+    ),
+    ggplot2::aes(x = solar.time, y = DO),
+    inherit.aes = FALSE,
+    size = 0.7,
+    alpha = 0.6,
+    color = model_colors[["observed"]]
   ) +
-  ggplot2::scale_color_manual(values = model_colors) +
+  ggplot2::geom_line(linewidth = 0.55) +
+  ggplot2::scale_color_manual(values = pi_colors) +
+  ggplot2::guides(color = ggplot2::guide_legend(ncol = 1)) +
   ggplot2::labs(
-    title = "Dissolved oxygen observations and one-step predictions",
+    title = "IID process error: modeled DO over the first three days (points are observed)",
+    subtitle = pi_subtitle_all,
     x = "Solar time",
-    y = expression(DO ~ (mg ~ L^{-1})),
+    y = do_ylab,
     color = NULL
   ) +
   plot_theme
-plot_do_predictions
-```
 
-Daily metabolism estimates — the analog of
-`plot_metab_preds(predict_metab(sm_fit))`.
+pi_acf_data <- do.call(
+  rbind,
+  lapply(names(pi_residuals), function(name) {
+    acf <- stats::acf(as.vector(pi_residuals[[name]]), plot = FALSE)
+    data.frame(
+      lag = as.vector(acf$lag),
+      acf = as.vector(acf$acf),
+      model = pi_fit_labels[[name]]
+    )
+  })
+)
+plot_pi_residual_acf <- ggplot2::ggplot(
+  pi_acf_data,
+  ggplot2::aes(x = lag, y = acf, color = model)
+) +
+  ggplot2::geom_hline(yintercept = 0, color = "grey70") +
+  ggplot2::geom_line(linewidth = 0.65) +
+  ggplot2::scale_color_manual(values = pi_colors) +
+  ggplot2::guides(color = ggplot2::guide_legend(ncol = 1)) +
+  ggplot2::labs(
+    title = "IID process error: within-day DO residual autocorrelation",
+    subtitle = pi_subtitle_all,
+    x = "Lag (10-minute timesteps)",
+    y = "ACF",
+    color = NULL
+  ) +
+  plot_theme
 
-```{r}
-#| label: fig-metabolism-predictions
-#| fig-cap: "Daily metabolism estimates (GPP and ER) with 95% intervals."
-metab_plot_data <- rbind(
-  data.frame(
-    date = daily_comparison$date,
-    parameter = daily_comparison$parameter,
-    model = "Bob",
-    estimate = daily_comparison$bob_median,
-    lower = daily_comparison$bob_lower,
-    upper = daily_comparison$bob_upper
-  ),
-  data.frame(
-    date = daily_comparison$date,
-    parameter = daily_comparison$parameter,
-    model = "streamMetabolizer",
-    estimate = daily_comparison$sm_median,
-    lower = daily_comparison$sm_lower,
-    upper = daily_comparison$sm_upper
+pi_metab_long <- do.call(
+  rbind,
+  lapply(
+    list(
+      list(pi_daily_comparison, "bob_", "bob"),
+      list(pi_daily_comparison, "sm_", "km"),
+      list(pi_ko_daily_comparison, "sm_", "ko")
+    ),
+    function(x) {
+      d <- x[[1]][x[[1]]$parameter %in% c("GPP", "ER"), ]
+      data.frame(
+        date = d$date,
+        parameter = d$parameter,
+        model = pi_fit_labels[[x[[3]]]],
+        estimate = d[[paste0(x[[2]], "median")]],
+        lower = d[[paste0(x[[2]], "lower")]],
+        upper = d[[paste0(x[[2]], "upper")]]
+      )
+    }
   )
 )
-metab_plot_data <- metab_plot_data[
-  metab_plot_data$parameter %in% c("GPP", "ER"),
-]
-
-plot_metabolism_predictions <- ggplot2::ggplot(
-  metab_plot_data,
+plot_pi_metabolism_three_fits <- ggplot2::ggplot(
+  pi_metab_long,
   ggplot2::aes(
     x = date,
     y = estimate,
@@ -1092,103 +1438,351 @@ plot_metabolism_predictions <- ggplot2::ggplot(
   ggplot2::geom_line(linewidth = 0.55) +
   ggplot2::geom_point(size = 0.8) +
   ggplot2::facet_wrap(~parameter, ncol = 1, scales = "free_y") +
-  ggplot2::scale_color_manual(values = model_colors) +
-  ggplot2::scale_fill_manual(values = model_colors) +
+  ggplot2::scale_color_manual(values = pi_colors) +
+  ggplot2::scale_fill_manual(values = pi_colors) +
+  ggplot2::guides(
+    color = ggplot2::guide_legend(ncol = 1),
+    fill = ggplot2::guide_legend(ncol = 1)
+  ) +
   ggplot2::labs(
-    title = "Daily metabolism estimates",
+    title = "IID process error: daily metabolism estimates",
+    subtitle = pi_subtitle_all,
     x = NULL,
-    y = expression(g ~ O[2] ~ m^{-2} ~ d^{-1}),
+    y = metab_ylab,
     color = NULL,
     fill = NULL
   ) +
   plot_theme
-plot_metabolism_predictions
+
+plot_pi_do_first_three_days
+plot_pi_residual_acf
+plot_pi_metabolism_three_fits
 ```
 
-streamMetabolizer daily GPP versus ER, and K600 versus ER for both models —
-analogs of `plot(params$GPP.daily, params$ER.daily)`,
-`plot(params$K600.daily, params$ER.daily)`, and `plot(K_est[,1], er_est[,1])`.
+## AR(1) light-varying process-error model
+
+Finally, compare streamMetabolizer's new AR(1) process-error model with a light-varying innovation SD (`err_proc_acor = TRUE`, `err_proc_acor_light = TRUE`) with Bob's `metab_pi_ar_light_2.stan`.
+
+### Fit Bob's AR(1) light model
 
 ```{r}
-#| label: fig-scatter-ar
-#| fig-cap: "streamMetabolizer GPP vs. ER, and K600 vs. ER for each model."
+#| label: fit-bob-ar
+#| cache: true
+#| cache.extra: !expr cache_key(readLines(bob_ar_stan_file), bob_data)
+bob_ar_fit <- fit_bob_model(bob_ar_stan_file, "bob_metab_pi_ar_light_2")
+```
+
+### Fit the streamMetabolizer AR(1) light model
+
+The model is built to match Bob's: no observation error, Euler steps from the previous observation (`ode_method = "euler"`, `deficit_src = "DO_obs"`), and priors matched to his. With `err_proc_acor_light = TRUE`, streamMetabolizer uses a half-normal prior on the baseline process SD, so `err_proc_acor_sigma_scale = 1` gives Bob's half-normal(0, 1).
+
+```{r}
+#| label: sm-ar-specs
+sm_ar_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = FALSE,
+  err_proc_acor = TRUE,
+  err_proc_acor_light = TRUE,
+  err_proc_iid = FALSE,
+  err_proc_GPP = FALSE,
+  ode_method = "euler",
+  GPP_fun = "linlight",
+  ER_fun = "constant",
+  deficit_src = "DO_obs",
+  engine = "stan"
+)
+sm_ar_specs <- sm_specs(
+  sm_ar_model_name,
+  err_proc_acor_phi_alpha = 1,
+  err_proc_acor_phi_beta = 1,
+  err_proc_acor_sigma_scale = 1,
+  err_proc_acor_light_alpha_sigma = 5
+)
+sm_ar_specs <- revise(
+  sm_ar_specs,
+  params_out = union(sm_ar_specs$params_out, "DO_mod")
+)
+sm_ar_model_name
+```
+
+```{r}
+#| label: fit-sm-ar
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(mm_locate_filename(sm_ar_model_name)))
+sm_ar_fit <- metab(
+  specs = sm_ar_specs,
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall comparison")
+)
+sm_ar_stan_fit <- get_stanfit(sm_ar_fit)
+```
+
+### Daily GPP, ER, and K600
+
+```{r}
+#| label: ar-daily-comparison
+ar_daily_comparison <- daily_parameter_comparison(bob_ar_fit, sm_ar_stan_fit)
+knitr::kable(ar_daily_comparison, digits = 3)
+```
+
+### Overall parameters
+
+```{r}
+#| label: ar-overall-comparison
+ar_overall_mapping <- data.frame(
+  parameter = c("phi", "baseline_sigma", "light_alpha", "K_meanlog", "K_sdlog"),
+  bob = c("phi", "sigproc", "alpha", "Kmean", "Ksd"),
+  streamMetabolizer = c(
+    "err_proc_acor_phi",
+    "err_proc_acor_sigma",
+    "err_proc_acor_light_alpha",
+    "K600_daily_predlog",
+    "K600_daily_sdlog"
+  )
+)
+ar_overall_comparison <- overall_comparison(
+  bob_ar_fit,
+  sm_ar_stan_fit,
+  ar_overall_mapping
+)
+knitr::kable(ar_overall_comparison, digits = 3)
+```
+
+### Process residuals and fit metrics
+
+Bob defines `eta` at all timestamps (with zero residuals at day starts), while streamMetabolizer defines 143 within-day transitions for each of 30 days. The metrics are the one-step DO RMSE, the correlation between the two models' within-day residuals, and each model's lag-1 residual autocorrelation.
+
+```{r}
+#| label: ar-residuals
+bob_ar_eta <- posterior_median(bob_ar_fit, "eta", 2)
+bob_ar_eta <- matrix(bob_ar_eta, nrow = ntime, ncol = nday)[-1, , drop = FALSE]
+sm_ar_eta <- posterior_median(sm_ar_stan_fit, "err_proc_acor", c(2, 3))
+
+bob_ar_mu <- posterior_median(bob_ar_fit, "mu", 2)
+bob_ar_mu <- matrix(bob_ar_mu, nrow = ntime, ncol = nday)
+sm_ar_mu <- posterior_median(sm_ar_stan_fit, "DO_mod", c(2, 3))
+
+ar_residual_comparison <- data.frame(
+  date = rep(sort(unique(gallatin$date)), each = ntime - 1),
+  timestep = rep(2:ntime, times = nday),
+  bob_eta = as.vector(bob_ar_eta),
+  sm_eta = as.vector(sm_ar_eta)
+)
+
+residual_correlation <- stats::cor(as.vector(bob_ar_eta), as.vector(sm_ar_eta))
+ar_fit_metrics <- data.frame(
+  metric = c(
+    "one_step_DO_RMSE",
+    "within_day_residual_correlation",
+    "within_day_residual_lag1_ACF"
+  ),
+  bob = c(
+    rmse(gallatin$oxy, as.vector(bob_ar_mu)),
+    residual_correlation,
+    lag1_acf(bob_ar_eta)
+  ),
+  streamMetabolizer = c(
+    rmse(gallatin$oxy, as.vector(sm_ar_mu)),
+    residual_correlation,
+    lag1_acf(sm_ar_eta)
+  )
+)
+knitr::kable(ar_fit_metrics, digits = 4)
+```
+
+### Sampler diagnostics
+
+Divergent transitions, the maximum `Rhat`, and the minimum effective sample size across the key parameters of each model.
+
+```{r}
+#| label: ar-diagnostics
+ar_sm_parameters <- c(
+  "GPP_daily",
+  "ER_daily",
+  "K600_daily",
+  "err_proc_acor_phi",
+  "err_proc_acor_sigma",
+  "err_proc_acor_light_alpha"
+)
+ar_diagnostics <- rbind(
+  sampler_diagnostics(
+    bob_ar_fit,
+    "Bob",
+    c("GPP", "ER", "K", "phi", "sigproc", "alpha")
+  ),
+  sampler_diagnostics(sm_ar_stan_fit, "streamMetabolizer", ar_sm_parameters)
+)
+knitr::kable(ar_diagnostics, digits = 3)
+```
+
+### Figures
+
+Dissolved oxygen observations and one-step predictions, and daily metabolism estimates with 95% intervals.
+
+```{r}
+#| label: fig-ar-predictions
+#| fig-cap: "AR(1) light models: DO one-step predictions and daily metabolism, Bob vs. streamMetabolizer."
+ar_subtitle <- model_subtitle(sm_ar_model_name, bob_ar_stan_file)
+ar_do_plot_data <- rbind(
+  data.frame(
+    solar.time = gallatin$solar.time,
+    DO = gallatin$oxy,
+    model = "observed"
+  ),
+  data.frame(
+    solar.time = gallatin$solar.time,
+    DO = as.vector(bob_ar_mu),
+    model = "Bob"
+  ),
+  data.frame(
+    solar.time = gallatin$solar.time,
+    DO = as.vector(sm_ar_mu),
+    model = "streamMetabolizer"
+  )
+)
+
+do_predictions_plot <- function(data, title) {
+  ggplot2::ggplot(data, ggplot2::aes(x = solar.time, y = DO, color = model)) +
+    ggplot2::geom_line(
+      data = data[data$model != "observed", ],
+      linewidth = 0.45
+    ) +
+    ggplot2::geom_point(
+      data = data[data$model == "observed", ],
+      size = 0.4,
+      alpha = 0.6
+    ) +
+    ggplot2::scale_color_manual(values = model_colors) +
+    ggplot2::labs(
+      title = title,
+      subtitle = ar_subtitle,
+      x = "Solar time",
+      y = do_ylab,
+      color = NULL
+    ) +
+    plot_theme
+}
+plot_ar_do_predictions <- do_predictions_plot(
+  ar_do_plot_data,
+  "AR(1) light model: DO observations and one-step predictions"
+)
+plot_ar_first_three_days <- do_predictions_plot(
+  ar_do_plot_data[
+    ar_do_plot_data$solar.time %in% gallatin$solar.time[seq_len(3 * ntime)],
+  ],
+  "AR(1) light model: first three days of one-step predictions"
+)
+
+plot_ar_metabolism_predictions <- metabolism_timeseries_plot(
+  ar_daily_comparison,
+  "AR(1) light model: daily metabolism estimates",
+  ar_subtitle
+)
+
+plot_ar_do_predictions
+plot_ar_first_three_days
+plot_ar_metabolism_predictions
+```
+
+streamMetabolizer's daily GPP versus ER, and K600 versus ER for both models. Each K600-versus-ER plot shows a linear fit, with its 95% band and R².
+
+```{r}
+#| label: fig-ar-scatter
+#| fig-cap: "AR(1) light models: GPP vs. ER and K600 vs. ER."
 #| fig-height: 4
-plot_stream_gpp_er <- model_scatter_plot(
-  daily_wide,
+ar_wide <- daily_medians_wide(ar_daily_comparison)
+plot_ar_sm_gpp_er <- model_scatter_plot(
+  ar_wide,
   "streamMetabolizer",
   "sm_GPP",
   "sm_ER",
   "GPP",
   "ER",
-  "streamMetabolizer: daily GPP versus ER"
+  "AR(1) light model, streamMetabolizer: daily GPP versus ER",
+  ar_subtitle
 )
-plot_stream_k_er <- model_scatter_plot(
-  daily_wide,
+plot_ar_sm_k_er <- model_scatter_plot(
+  ar_wide,
   "streamMetabolizer",
   "sm_K600",
   "sm_ER",
-  expression(K[600] ~ (d^{-1})),
+  k600_lab,
   "ER",
-  expression(paste("streamMetabolizer: ", K[600], " versus ER"))
+  expression(paste(
+    "AR(1) light model, streamMetabolizer: ",
+    K[600],
+    " versus ER"
+  )),
+  ar_subtitle,
+  fit_lm = TRUE
 )
-plot_bob_k_er <- model_scatter_plot(
-  daily_wide,
+plot_ar_bob_k_er <- model_scatter_plot(
+  ar_wide,
   "Bob",
   "bob_K600",
   "bob_ER",
-  expression(K[600] ~ (d^{-1})),
+  k600_lab,
   "ER",
-  expression(paste("Bob: ", K[600], " versus ER"))
+  expression(paste("AR(1) light model, Bob: ", K[600], " versus ER")),
+  ar_subtitle,
+  fit_lm = TRUE
 )
-plot_stream_gpp_er
-plot_stream_k_er
-plot_bob_k_er
+plot_ar_sm_gpp_er
+plot_ar_sm_k_er
+plot_ar_bob_k_er
 ```
 
-Direct model-versus-model comparisons of daily GPP, K600, and ER.
+Daily GPP, K600, and ER, Bob against streamMetabolizer (dashed 1:1 line).
 
 ```{r}
-#| label: fig-param-comparison-ar
-#| fig-cap: "Daily GPP, K600, and ER: Bob vs. streamMetabolizer (dashed 1:1 line)."
+#| label: fig-ar-param-comparison
+#| fig-cap: "AR(1) light models: daily GPP, K600, and ER, Bob vs. streamMetabolizer."
 #| fig-height: 4
-plot_gpp_comparison <- parameter_comparison_plot(
-  daily_comparison,
+plot_ar_gpp_comparison <- parameter_comparison_plot(
+  ar_daily_comparison,
   "GPP",
   "Bob GPP",
   "streamMetabolizer GPP",
-  "Daily GPP comparison"
+  "AR(1) light model: daily GPP comparison",
+  ar_subtitle
 )
-plot_k_comparison <- parameter_comparison_plot(
-  daily_comparison,
+plot_ar_k_comparison <- parameter_comparison_plot(
+  ar_daily_comparison,
   "K600",
   expression(paste("Bob ", K[600])),
   expression(paste("streamMetabolizer ", K[600])),
-  expression(paste("Daily ", K[600], " comparison"))
+  expression(paste("AR(1) light model: daily ", K[600], " comparison")),
+  ar_subtitle
 )
-plot_er_comparison <- parameter_comparison_plot(
-  daily_comparison,
+plot_ar_er_comparison <- parameter_comparison_plot(
+  ar_daily_comparison,
   "ER",
   "Bob ER",
   "streamMetabolizer ER",
-  "Daily ER comparison"
+  "AR(1) light model: daily ER comparison",
+  ar_subtitle
 )
-plot_gpp_comparison
-plot_k_comparison
-plot_er_comparison
+plot_ar_gpp_comparison
+plot_ar_k_comparison
+plot_ar_er_comparison
 ```
 
-Within-day process residuals: the two models' residuals against each other, the
-first three days of one-step predictions, and the residual autocorrelation
-functions.
+The two models' within-day process residuals against each other, and the residual autocorrelation functions.
 
 ```{r}
-#| label: fig-residuals-ar
-#| fig-cap: "Within-day process residuals, first-three-days predictions, and residual ACF."
-plot_residual_comparison <- ggplot2::ggplot(
-  residual_comparison,
+#| label: fig-ar-residuals
+#| fig-cap: "AR(1) light models: within-day process residuals and residual ACF."
+plot_ar_residual_comparison <- ggplot2::ggplot(
+  ar_residual_comparison,
   ggplot2::aes(x = bob_eta, y = sm_eta)
 ) +
-  ggplot2::geom_abline(slope = 1, intercept = 0, linetype = 2, color = "grey50") +
+  ggplot2::geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = 2,
+    color = "grey50"
+  ) +
   ggplot2::geom_point(
     alpha = 0.18,
     size = 0.45,
@@ -1196,188 +1790,1745 @@ plot_residual_comparison <- ggplot2::ggplot(
   ) +
   ggplot2::coord_equal() +
   ggplot2::labs(
-    title = "Within-day process residuals",
+    title = "AR(1) light model: within-day process residuals",
+    subtitle = ar_subtitle,
     x = "Bob process residual",
     y = "streamMetabolizer process residual"
   ) +
   plot_theme
 
-show_rows <- seq_len(3 * ntime)
-plot_first_three_days <- ggplot2::ggplot(
-  do_plot_data[do_plot_data$solar.time %in% gallatin$solar.time[show_rows], ],
-  ggplot2::aes(x = solar.time, y = DO, color = model)
-) +
-  ggplot2::geom_line(
-    data = do_plot_data[
-      do_plot_data$solar.time %in%
-        gallatin$solar.time[show_rows] &
-        do_plot_data$model != "observed",
-    ],
-    linewidth = 0.55
-  ) +
-  ggplot2::geom_point(
-    data = do_plot_data[
-      do_plot_data$solar.time %in%
-        gallatin$solar.time[show_rows] &
-        do_plot_data$model == "observed",
-    ],
-    size = 0.7,
-    alpha = 0.7
-  ) +
-  ggplot2::scale_color_manual(values = model_colors) +
-  ggplot2::labs(
-    title = "First three days: one-step posterior-median predictions",
-    x = "Solar time",
-    y = expression(DO ~ (mg ~ L^{-1})),
-    color = NULL
-  ) +
-  plot_theme
-
-bob_acf <- stats::acf(as.vector(bob_eta), plot = FALSE)
-sm_acf <- stats::acf(as.vector(sm_eta), plot = FALSE)
-acf_data <- rbind(
+bob_ar_acf <- stats::acf(as.vector(bob_ar_eta), plot = FALSE)
+sm_ar_acf <- stats::acf(as.vector(sm_ar_eta), plot = FALSE)
+ar_acf_data <- rbind(
   data.frame(
-    lag = as.vector(bob_acf$lag),
-    acf = as.vector(bob_acf$acf),
+    lag = as.vector(bob_ar_acf$lag),
+    acf = as.vector(bob_ar_acf$acf),
     model = "Bob"
   ),
   data.frame(
-    lag = as.vector(sm_acf$lag),
-    acf = as.vector(sm_acf$acf),
+    lag = as.vector(sm_ar_acf$lag),
+    acf = as.vector(sm_ar_acf$acf),
     model = "streamMetabolizer"
   )
 )
-plot_residual_acf <- ggplot2::ggplot(
-  acf_data,
+plot_ar_residual_acf <- ggplot2::ggplot(
+  ar_acf_data,
   ggplot2::aes(x = lag, y = acf, color = model)
 ) +
   ggplot2::geom_hline(yintercept = 0, color = "grey70") +
   ggplot2::geom_line(linewidth = 0.65) +
   ggplot2::scale_color_manual(values = model_colors) +
   ggplot2::labs(
-    title = "Within-day residual autocorrelation",
+    title = "AR(1) light model: within-day residual autocorrelation",
+    subtitle = ar_subtitle,
     x = "Lag (10-minute timesteps)",
     y = "ACF",
     color = NULL
   ) +
   plot_theme
 
-plot_residual_comparison
-plot_first_three_days
-plot_residual_acf
+plot_ar_residual_comparison
+plot_ar_residual_acf
 ```
 
-### IID process-error model figures
+### ODE method: Euler vs. trapezoid
+
+Bob's model takes a forward Euler step from the previous observation, so the streamMetabolizer AR(1) model above uses `ode_method = "euler"` to match it. streamMetabolizer's default is the trapezoid method, which averages the rates at the start and end of each timestep. Refitting the AR(1) model with the trapezoid method, keeping every other spec the same, shows how much the estimates depend on the discretization compared with the differences between Bob's model and streamMetabolizer's. This is the fixed trapezoid model; [Trapezoid fixes](#trapezoid-fixes) compares it with the original.
 
 ```{r}
-#| label: fig-scatter-proc
-#| fig-cap: "IID process error: GPP vs. ER and K600 vs. ER."
+#| label: fit-sm-ar-trap
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(mm_locate_filename(sub("_eu_", "_tr_", sm_ar_model_name))))
+sm_trap_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = FALSE,
+  err_proc_acor = TRUE,
+  err_proc_acor_light = TRUE,
+  err_proc_iid = FALSE,
+  err_proc_GPP = FALSE,
+  ode_method = "trapezoid",
+  GPP_fun = "linlight",
+  ER_fun = "constant",
+  deficit_src = "DO_obs",
+  engine = "stan"
+)
+sm_trap_fit <- metab(
+  specs = revise(sm_ar_specs, model_name = sm_trap_model_name),
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall comparison")
+)
+sm_trap_stan_fit <- get_stanfit(sm_trap_fit)
+sm_trap_model_name
+```
+
+Posterior medians and 95% intervals from both streamMetabolizer fits, next to Bob's medians.
+
+```{r}
+#| label: ode-daily-comparison
+trap_daily <- daily_parameter_comparison(bob_ar_fit, sm_trap_stan_fit)
+ode_daily_comparison <- data.frame(
+  date = ar_daily_comparison$date,
+  parameter = ar_daily_comparison$parameter,
+  bob_median = ar_daily_comparison$bob_median,
+  euler_median = ar_daily_comparison$sm_median,
+  euler_lower = ar_daily_comparison$sm_lower,
+  euler_upper = ar_daily_comparison$sm_upper,
+  trapezoid_median = trap_daily$sm_median,
+  trapezoid_lower = trap_daily$sm_lower,
+  trapezoid_upper = trap_daily$sm_upper,
+  trapezoid_Rhat = trap_daily$sm_Rhat
+)
+knitr::kable(ode_daily_comparison, digits = 3)
+```
+
+Mean and maximum absolute differences between daily posterior medians. If the trapezoid-vs-Euler differences are small next to the Euler-vs-Bob differences, the discretization is not what separates the two packages' estimates.
+
+```{r}
+#| label: ode-difference-summary
+ode_pairs <- list(
+  "Euler vs. Bob" = c("euler_median", "bob_median"),
+  "trapezoid vs. Bob" = c("trapezoid_median", "bob_median"),
+  "trapezoid vs. Euler" = c("trapezoid_median", "euler_median")
+)
+ode_parameters <- split(ode_daily_comparison, ode_daily_comparison$parameter)
+ode_difference_summary <- do.call(
+  rbind,
+  lapply(ode_parameters, function(x) {
+    do.call(
+      rbind,
+      lapply(names(ode_pairs), function(pair) {
+        diff <- abs(x[[ode_pairs[[pair]][1]]] - x[[ode_pairs[[pair]][2]]])
+        data.frame(
+          parameter = x$parameter[1],
+          comparison = pair,
+          mean_abs_difference = mean(diff),
+          max_abs_difference = max(diff)
+        )
+      })
+    )
+  })
+)
+row.names(ode_difference_summary) <- NULL
+knitr::kable(ode_difference_summary, digits = 3)
+```
+
+Overall parameters, fit metrics, and sampler diagnostics for all three fits. The residual correlation is with Bob's within-day residuals.
+
+```{r}
+#| label: ode-overall-and-metrics
+ode_overall_comparison <- rbind(
+  ar_overall_comparison,
+  do.call(
+    rbind,
+    lapply(seq_len(nrow(ar_overall_mapping)), function(i) {
+      trap <- stan_summary(
+        sm_trap_stan_fit,
+        ar_overall_mapping$streamMetabolizer[i]
+      )
+      data.frame(
+        parameter = ar_overall_mapping$parameter[i],
+        model = "streamMetabolizer (trapezoid)",
+        trap[1, -1, drop = FALSE],
+        row.names = NULL
+      )
+    })
+  )
+)
+ode_overall_comparison$model[
+  ode_overall_comparison$model == "streamMetabolizer"
+] <- "streamMetabolizer (Euler)"
+ode_overall_comparison <- ode_overall_comparison[
+  order(
+    match(ode_overall_comparison$parameter, ar_overall_mapping$parameter),
+    ode_overall_comparison$model
+  ),
+]
+row.names(ode_overall_comparison) <- NULL
+knitr::kable(ode_overall_comparison, digits = 3)
+
+trap_eta <- posterior_median(sm_trap_stan_fit, "err_proc_acor", c(2, 3))
+trap_mu <- posterior_median(sm_trap_stan_fit, "DO_mod", c(2, 3))
+ode_fit_metrics <- cbind(
+  ar_fit_metrics,
+  trapezoid = c(
+    rmse(gallatin$oxy, as.vector(trap_mu)),
+    stats::cor(as.vector(bob_ar_eta), as.vector(trap_eta)),
+    lag1_acf(trap_eta)
+  )
+)
+names(ode_fit_metrics)[names(ode_fit_metrics) == "streamMetabolizer"] <- "euler"
+knitr::kable(ode_fit_metrics, digits = 4)
+
+ode_diagnostics <- rbind(
+  ar_diagnostics,
+  sampler_diagnostics(
+    sm_trap_stan_fit,
+    "streamMetabolizer (trapezoid)",
+    ar_sm_parameters
+  )
+)
+ode_diagnostics$model[
+  ode_diagnostics$model == "streamMetabolizer"
+] <- "streamMetabolizer (Euler)"
+knitr::kable(ode_diagnostics, digits = 3)
+```
+
+```{r}
+#| label: fig-ode-comparison
+#| fig-cap: "Daily GPP, ER, and K600 from Bob's AR(1) light model and the Euler and trapezoid streamMetabolizer models, and trapezoid vs. Euler medians (dashed 1:1 line)."
+#| fig-height: 8
+ode_subtitle <- model_subtitle(
+  c(sm_ar_model_name, sm_trap_model_name),
+  bob_ar_stan_file
+)
+ode_colors <- c(
+  Bob = model_colors[["Bob"]],
+  "streamMetabolizer (Euler)" = model_colors[["streamMetabolizer"]],
+  "streamMetabolizer (trapezoid)" = "#009E73"
+)
+ode_long <- rbind(
+  data.frame(
+    date = ode_daily_comparison$date,
+    parameter = ode_daily_comparison$parameter,
+    model = "Bob",
+    median = ode_daily_comparison$bob_median
+  ),
+  data.frame(
+    date = ode_daily_comparison$date,
+    parameter = ode_daily_comparison$parameter,
+    model = "streamMetabolizer (Euler)",
+    median = ode_daily_comparison$euler_median
+  ),
+  data.frame(
+    date = ode_daily_comparison$date,
+    parameter = ode_daily_comparison$parameter,
+    model = "streamMetabolizer (trapezoid)",
+    median = ode_daily_comparison$trapezoid_median
+  )
+)
+plot_ode_daily_parameters <- ggplot2::ggplot(
+  ode_long,
+  ggplot2::aes(x = date, y = median, color = model)
+) +
+  ggplot2::geom_line(linewidth = 0.55) +
+  ggplot2::geom_point(size = 1.2) +
+  ggplot2::facet_wrap(~parameter, ncol = 1, scales = "free_y") +
+  ggplot2::scale_color_manual(values = ode_colors) +
+  ggplot2::labs(
+    title = "AR(1) light model: daily posterior medians by ODE method",
+    subtitle = ode_subtitle,
+    x = "Date",
+    y = "Posterior median",
+    color = NULL
+  ) +
+  plot_theme
+
+plot_ode_trapezoid_vs_euler <- ggplot2::ggplot(
+  ode_daily_comparison,
+  ggplot2::aes(x = euler_median, y = trapezoid_median)
+) +
+  ggplot2::geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = 2,
+    color = "grey50"
+  ) +
+  ggplot2::geom_point(
+    size = 1.7,
+    alpha = 0.8,
+    color = ode_colors[["streamMetabolizer (trapezoid)"]]
+  ) +
+  ggplot2::facet_wrap(~parameter, scales = "free") +
+  ggplot2::labs(
+    title = "AR(1) light model: trapezoid vs. Euler daily posterior medians",
+    subtitle = model_subtitle(c(sm_ar_model_name, sm_trap_model_name)),
+    x = paste("Euler median:", sm_ar_model_name),
+    y = paste("Trapezoid median:", sm_trap_model_name)
+  ) +
+  plot_theme
+
+plot_ode_daily_parameters
+plot_ode_trapezoid_vs_euler
+```
+
+The trapezoid model's daily GPP versus ER and K600 versus ER, as shown above for the Euler model.
+
+```{r}
+#| label: fig-ar-trap-scatter
+#| fig-cap: "AR(1) light model, streamMetabolizer trapezoid: GPP vs. ER and K600 vs. ER."
 #| fig-height: 4
-plot_proc_stream_gpp_er <- model_scatter_plot(
-  proc_daily_wide,
+trap_subtitle <- model_subtitle(sm_trap_model_name)
+trap_wide <- daily_medians_wide(trap_daily)
+plot_ar_trap_gpp_er <- model_scatter_plot(
+  trap_wide,
   "streamMetabolizer",
   "sm_GPP",
   "sm_ER",
   "GPP",
   "ER",
-  "IID process error: streamMetabolizer GPP versus ER"
+  "AR(1) light model, streamMetabolizer trapezoid: daily GPP versus ER",
+  trap_subtitle
 )
-plot_proc_stream_k_er <- model_scatter_plot(
-  proc_daily_wide,
+plot_ar_trap_k_er <- model_scatter_plot(
+  trap_wide,
   "streamMetabolizer",
   "sm_K600",
   "sm_ER",
-  expression(K[600] ~ (d^{-1})),
+  k600_lab,
   "ER",
-  expression(paste("IID process error, streamMetabolizer: ", K[600], " versus ER"))
+  expression(paste(
+    "AR(1) light model, streamMetabolizer trapezoid: ",
+    K[600],
+    " versus ER"
+  )),
+  trap_subtitle,
+  fit_lm = TRUE
 )
-plot_proc_bob_k_er <- model_scatter_plot(
-  proc_daily_wide,
-  "Bob",
-  "bob_K600",
-  "bob_ER",
-  expression(K[600] ~ (d^{-1})),
-  "ER",
-  expression(paste("IID process error, Bob: ", K[600], " versus ER"))
+plot_ar_trap_gpp_er
+plot_ar_trap_k_er
+```
+
+### Bob's model with start-of-step inputs {#bob-start-of-step}
+
+Bob's AR(1) light model steps from the observation at the start of each 10-minute step, `y[i-1]`, but reads light, `Kc`, and DO saturation at the end of the step, at `i`. Forward Euler, and streamMetabolizer's Euler model, read every input at the start of the step. This section fits a copy of Bob's model in which the DO step reads light, `Kc`, and saturation at `i-1`. Nothing else changes: the priors, the AR(1) likelihood, and the light-varying innovation SD (which still uses the light at `i`, as streamMetabolizer's does). If the input timing explains why the Euler model differs from Bob's (higher residual autocorrelation, more spread in daily K600, and a higher K600-versus-ER R²), this copy should match streamMetabolizer's Euler model more closely than Bob's original does.
+
+The copy is made from Bob's downloaded file each time the document is rendered. These are the lines that change:
+
+```{r}
+#| label: bob-ar-start-model
+bob_ar_lines <- readLines(bob_ar_stan_file, warn = FALSE)
+bob_ar_step_lines <- grep(
+  "^\\s*(mu|ypred)\\[i\\]=\\s*(y|ypred)\\[i-1\\]",
+  bob_ar_lines
 )
-plot_proc_stream_gpp_er
-plot_proc_stream_k_er
-plot_proc_bob_k_er
+if (length(bob_ar_step_lines) != 2) {
+  stop("Expected two DO step lines in ", basename(bob_ar_stan_file))
+}
+bob_ar_start_lines <- bob_ar_lines
+for (covariate in c("light", "Kc", "oxysat")) {
+  step_code <- bob_ar_start_lines[bob_ar_step_lines]
+  old <- paste0(covariate, "[i]")
+  n_found <- lengths(regmatches(step_code, gregexpr(old, step_code, fixed = TRUE)))
+  if (!all(n_found == 1)) {
+    stop("Expected one `", old, "` in each DO step line")
+  }
+  bob_ar_start_lines[bob_ar_step_lines] <- gsub(
+    old,
+    paste0(covariate, "[i-1]"),
+    step_code,
+    fixed = TRUE
+  )
+}
+bob_ar_start_stan_file <- file.path(
+  tempdir(),
+  "metab_pi_ar_light_2_start_of_step.stan"
+)
+writeLines(bob_ar_start_lines, bob_ar_start_stan_file)
+cat(
+  rbind(
+    paste("Bob's original:", trimws(bob_ar_lines[bob_ar_step_lines])),
+    paste("Start of step: ", trimws(bob_ar_start_lines[bob_ar_step_lines])),
+    ""
+  ),
+  sep = "\n"
+)
 ```
 
 ```{r}
-#| label: fig-param-comparison-proc
-#| fig-cap: "IID process error: daily GPP and K600, Bob vs. streamMetabolizer."
+#| label: fit-bob-ar-start
+#| cache: true
+#| cache.extra: !expr cache_key(bob_ar_start_lines, bob_data)
+bob_ar_start_fit <- fit_bob_model(
+  bob_ar_start_stan_file,
+  "bob_metab_pi_ar_light_2_start_of_step"
+)
+```
+
+Summaries of the four AR(1) light fits: Bob's original, Bob's start-of-step copy, and streamMetabolizer's Euler and trapezoid models. `sd_daily_K600` is the SD of the 30 daily K600 medians, `K600_ER_R2` is the R² of daily ER on daily K600, and `K_sdlog` is the posterior median of the pooled K600 SD.
+
+```{r}
+#| label: bob-ar-start-summary
+ar_indexing_pars <- list(
+  bob = c(
+    GPP = "GPP",
+    ER = "ER",
+    K600 = "K",
+    K_sdlog = "Ksd",
+    phi = "phi",
+    baseline_sigma = "sigproc",
+    light_alpha = "alpha"
+  ),
+  sm = c(
+    GPP = "GPP_daily",
+    ER = "ER_daily",
+    K600 = "K600_daily",
+    K_sdlog = "K600_daily_sdlog",
+    phi = "err_proc_acor_phi",
+    baseline_sigma = "err_proc_acor_sigma",
+    light_alpha = "err_proc_acor_light_alpha"
+  )
+)
+ar_indexing_fits <- list(
+  list("Bob (end of step)", bob_ar_fit, "bob"),
+  list("Bob (start of step)", bob_ar_start_fit, "bob"),
+  list("streamMetabolizer Euler", sm_ar_stan_fit, "sm"),
+  list("streamMetabolizer trapezoid", sm_trap_stan_fit, "sm")
+)
+ar_indexing_summary <- do.call(
+  rbind,
+  lapply(ar_indexing_fits, function(x) {
+    fit <- x[[2]]
+    pars <- ar_indexing_pars[[x[[3]]]]
+    med <- function(name) stan_summary(fit, pars[[name]])$median
+    if (x[[3]] == "bob") {
+      eta <- matrix(posterior_median(fit, "eta", 2), nrow = ntime)[-1, ]
+      mu <- posterior_median(fit, "mu", 2)
+    } else {
+      eta <- posterior_median(fit, "err_proc_acor", c(2, 3))
+      mu <- posterior_median(fit, "DO_mod", c(2, 3))
+    }
+    k600 <- med("K600")
+    er <- med("ER")
+    data.frame(
+      model = x[[1]],
+      mean_GPP = mean(med("GPP")),
+      mean_ER = mean(er),
+      mean_K600 = mean(k600),
+      sd_daily_K600 = stats::sd(k600),
+      K600_ER_R2 = stats::cor(k600, er)^2,
+      K_sdlog = med("K_sdlog"),
+      phi = med("phi"),
+      baseline_sigma = med("baseline_sigma"),
+      light_alpha = med("light_alpha"),
+      residual_lag1_ACF = lag1_acf(eta),
+      one_step_DO_RMSE = rmse(gallatin$oxy, as.vector(mu)),
+      sampler_diagnostics(fit, x[[1]], unname(pars))[, -1]
+    )
+  })
+)
+knitr::kable(ar_indexing_summary, digits = 3)
+```
+
+Mean and maximum absolute differences between daily posterior medians. If the input timing is what separates Bob's model from streamMetabolizer's Euler model, the start-of-step copy should be much closer to the Euler model than Bob's original is.
+
+```{r}
+#| label: bob-ar-start-differences
+bob_start_daily <- daily_parameter_comparison(bob_ar_start_fit, sm_ar_stan_fit)
+indexing_pairs <- list(
+  "Bob (end of step) vs. streamMetabolizer Euler" = list(
+    ar_daily_comparison$bob_median,
+    ar_daily_comparison$sm_median
+  ),
+  "Bob (start of step) vs. streamMetabolizer Euler" = list(
+    bob_start_daily$bob_median,
+    bob_start_daily$sm_median
+  ),
+  "Bob (start of step) vs. Bob (end of step)" = list(
+    bob_start_daily$bob_median,
+    ar_daily_comparison$bob_median
+  )
+)
+bob_start_differences <- do.call(
+  rbind,
+  lapply(names(indexing_pairs), function(pair) {
+    diff <- abs(indexing_pairs[[pair]][[1]] - indexing_pairs[[pair]][[2]])
+    do.call(
+      rbind,
+      lapply(split(diff, bob_start_daily$parameter), function(d) {
+        data.frame(mean_abs_difference = mean(d), max_abs_difference = max(d))
+      })
+    ) |>
+      cbind(
+        comparison = pair,
+        parameter = sort(unique(bob_start_daily$parameter))
+      )
+  })
+)
+bob_start_differences <- bob_start_differences[, c(
+  "parameter",
+  "comparison",
+  "mean_abs_difference",
+  "max_abs_difference"
+)]
+bob_start_differences <- bob_start_differences[
+  order(bob_start_differences$parameter),
+]
+row.names(bob_start_differences) <- NULL
+knitr::kable(bob_start_differences, digits = 3)
+```
+
+```{r}
+#| label: fig-bob-ar-start
+#| fig-cap: "Bob's AR(1) light model with end-of-step and start-of-step inputs: daily medians against streamMetabolizer's Euler model (dashed 1:1 line), and K600 vs. ER for the start-of-step copy."
 #| fig-height: 4
-plot_proc_gpp_comparison <- parameter_comparison_plot(
-  proc_daily_comparison,
-  "GPP",
-  "Bob GPP",
-  "streamMetabolizer GPP",
-  "IID process error: daily GPP comparison"
+bob_start_subtitle <- model_subtitle(sm_ar_model_name, bob_ar_stan_file)
+bob_indexing_colors <- c(
+  "Bob (end of step)" = model_colors[["Bob"]],
+  "Bob (start of step)" = "#CC79A7"
 )
-plot_proc_k_comparison <- parameter_comparison_plot(
-  proc_daily_comparison,
-  "K600",
-  expression(paste("Bob ", K[600])),
-  expression(paste("streamMetabolizer ", K[600])),
-  expression(paste("IID process error: daily ", K[600], " comparison"))
+bob_indexing_long <- rbind(
+  data.frame(
+    parameter = ar_daily_comparison$parameter,
+    euler = ar_daily_comparison$sm_median,
+    bob = ar_daily_comparison$bob_median,
+    model = "Bob (end of step)"
+  ),
+  data.frame(
+    parameter = bob_start_daily$parameter,
+    euler = bob_start_daily$sm_median,
+    bob = bob_start_daily$bob_median,
+    model = "Bob (start of step)"
+  )
 )
-plot_proc_gpp_comparison
-plot_proc_k_comparison
-```
-
-```{r}
-#| label: fig-residuals-proc
-#| fig-cap: "IID process error: DO predictions and within-day residuals."
-plot_proc_do_predictions <- ggplot2::ggplot(
-  proc_do_plot_data,
-  ggplot2::aes(x = solar.time, y = DO, color = model)
+plot_bob_indexing_vs_euler <- ggplot2::ggplot(
+  bob_indexing_long,
+  ggplot2::aes(x = euler, y = bob, color = model)
 ) +
-  ggplot2::geom_line(
-    data = proc_do_plot_data[proc_do_plot_data$model != "observed", ],
-    linewidth = 0.35
+  ggplot2::geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = 2,
+    color = "grey50"
   ) +
-  ggplot2::geom_point(
-    data = proc_do_plot_data[proc_do_plot_data$model == "observed", ],
-    size = 0.25,
-    alpha = 0.5
-  ) +
-  ggplot2::scale_color_manual(values = model_colors) +
+  ggplot2::geom_point(size = 1.5, alpha = 0.8) +
+  ggplot2::facet_wrap(~parameter, scales = "free") +
+  ggplot2::scale_color_manual(values = bob_indexing_colors) +
   ggplot2::labs(
-    title = "IID process error: DO observations and one-step predictions",
-    x = "Solar time",
-    y = expression(DO ~ (mg ~ L^{-1})),
+    title = "AR(1) light model: Bob's input timing vs. streamMetabolizer Euler",
+    subtitle = bob_start_subtitle,
+    x = paste("streamMetabolizer Euler median:", sm_ar_model_name),
+    y = "Bob median",
     color = NULL
   ) +
   plot_theme
 
-plot_proc_residual_comparison <- ggplot2::ggplot(
-  proc_residual_comparison,
-  ggplot2::aes(x = bob_eta, y = sm_eta)
+bob_start_wide <- daily_medians_wide(bob_start_daily)
+plot_bob_start_k_er <- model_scatter_plot(
+  bob_start_wide,
+  "Bob",
+  "bob_K600",
+  "bob_ER",
+  k600_lab,
+  "ER",
+  expression(paste(
+    "AR(1) light model, Bob (start of step): ",
+    K[600],
+    " versus ER"
+  )),
+  model_subtitle(bob_file = bob_ar_start_stan_file),
+  fit_lm = TRUE
+)
+plot_bob_indexing_vs_euler
+plot_bob_start_k_er
+```
+
+The input timing explains most of the difference between Bob's model and streamMetabolizer's Euler model. Reading the inputs at the start of each step brings Bob's model to the Euler model's spread in daily K600 (SD 3.7 against 3.7, compared with 2.6 for Bob's original), its pooled K600 SD (0.133 against 0.131, compared with 0.107), and its K600-versus-ER R² (0.55 against 0.55, compared with 0.38). The mean absolute difference in daily K600 from the Euler model falls from 1.13 to 0.35, and the differences in GPP and ER shrink too. Residual autocorrelation moves the same way, but past the Euler model (lag-1 ACF 0.515 and phi 0.63, against 0.504 and 0.60), so a smaller difference remains elsewhere in the two models. Bob's original end-of-step timing behaves more like the trapezoid model, which averages the start and end of each step, in the spread of daily K600 (SD 2.5 against 2.7), its pooled SD (0.107 against 0.107), and the K600-versus-ER R² (0.38 against 0.33). The means differ, though: the trapezoid model's mean daily K600 is 43.9 against Bob's 39.1, and its mean ER is -12.2 against -10.8.
+
+## Trapezoid fixes: original vs. fixed models without observation error {#trapezoid-fixes}
+
+The earlier versions of this document found two problems in streamMetabolizer's trapezoid models that have no observation error. Both were in the Stan code that `mm_generate_mcmc_file()` writes, and the upstream USGS package has the same code. The generator now writes fixed models, and every streamMetabolizer fit above uses them. This section fits the original models again, so the effect of each fix can be seen side by side. The Stan files in `original_models/` next to this document are the generated files from before the fix. They keep the standard file names, so streamMetabolizer reads the same model structure from each name.
+
+1. **`deficit_src = "DO_obs"` (`*_tr_*ko`):** the original trapezoid step put `- KO2_inst[i+1] .* DO_obs[i+1]` on the right-hand side, so the observation being scored was also in its own prediction. The likelihood then scored `(1 + KO2[i+1] * dt / 2) * DO_obs[i+1]` instead of `DO_obs[i+1]` and left out the Jacobian term `log(1 + KO2[i+1] * dt / 2)`, which grows with K600. Without it, the posterior is pulled toward low K600, and GPP and ER fall with it. The fixed models solve the trapezoid step for DO at `i+1`, dividing by `2 + KO2[i+1] * dt` as the `DO_mod` version already did. For the IID model, the process SD gets the same divisor.
+2. **`deficit_src = "DO_mod"` (`*_tr_*km`):** without observation error, each original step started from the previous *modeled* DO, so the model ran free all day. It integrated one deterministic DO trajectory per day from the day's first observation, then scored every observation against that trajectory with the SD of a *single* timestep of process error. The Euler version starts each step from `DO_obs[i]` and uses the modeled DO only for the reaeration deficit. The fixed model does the same with the trapezoid method: each step starts from `DO_obs[i]`, the deficit at `i` uses `DO_mod_partial[i]`, and the deficit at `i+1` is solved for.
+
+The DO model in each original file and in the generated, fixed file:
+
+```{r}
+#| label: original-model-code
+original_model_dir <- file.path(analysis_dir, "original_models")
+original_model_path <- function(model_name) {
+  path <- file.path(original_model_dir, model_name)
+  if (!file.exists(path)) {
+    stop("Missing original model: ", path)
+  }
+  path
+}
+print_do_model_lines <- function(path, label) {
+  lines <- readLines(path)
+  start <- grep("DO_mod(_partial)?\\[i\\+1\\] =", lines)[1]
+  end <- start + grep(";\\s*$", lines[start:length(lines)])[1] - 1
+  cat(paste0("// ", label), lines[start:end], "", sep = "\n")
+}
+original_pi_km_path <- original_model_path(sm_pi_model_name)
+original_pi_ko_path <- original_model_path(sm_pi_ko_model_name)
+original_trap_path <- original_model_path(sm_trap_model_name)
+for (model in list(
+  c(sm_pi_model_name, original_pi_km_path),
+  c(sm_pi_ko_model_name, original_pi_ko_path),
+  c(sm_trap_model_name, original_trap_path)
+)) {
+  print_do_model_lines(
+    model[2],
+    paste("original:", file.path("original_models", model[1]))
+  )
+  print_do_model_lines(
+    mm_locate_filename(model[1]),
+    paste("fixed:", model[1])
+  )
+}
+```
+
+Fit each original model with the specs of the fixed model that replaces it.
+
+```{r}
+#| label: fit-original-pi-km
+#| cache: true
+#| cache.extra: !expr cache_key(sm_pi_specs, sm_data, readLines(original_pi_km_path))
+original_pi_km_fit <- metab(
+  specs = revise(sm_pi_specs, model_name = original_pi_km_path),
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall process comparison")
+)
+original_pi_km_stan_fit <- get_stanfit(original_pi_km_fit)
+```
+
+```{r}
+#| label: fit-original-pi-ko
+#| cache: true
+#| cache.extra: !expr cache_key(sm_pi_specs, sm_data, readLines(original_pi_ko_path))
+original_pi_ko_fit <- metab(
+  specs = revise(sm_pi_specs, model_name = original_pi_ko_path),
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall process comparison")
+)
+original_pi_ko_stan_fit <- get_stanfit(original_pi_ko_fit)
+```
+
+```{r}
+#| label: fit-original-ar-trap
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(original_trap_path))
+original_trap_fit <- metab(
+  specs = revise(sm_ar_specs, model_name = original_trap_path),
+  data = sm_data,
+  info = c(site = "Gallatin downstream", source = "Hall comparison")
+)
+original_trap_stan_fit <- get_stanfit(original_trap_fit)
+```
+
+Each fit against Bob's model of the same kind: the mean of the daily posterior medians, the RMSE of the daily medians against Bob's, and sampler diagnostics. Bob's IID and AR(1) models both use the Euler method, and the streamMetabolizer Euler AR(1) fit matches Bob's, so a working trapezoid model should land close to Bob's estimates. The Euler-to-trapezoid step itself raises K600 by about 11% at these K600 values and 10-minute timesteps: over one step, the Euler deficit decays by `1 - KO2 * dt` and the trapezoid deficit by `(2 - KO2 * dt) / (2 + KO2 * dt)`, close to the exact `exp(-KO2 * dt)`.
+
+```{r}
+#| label: trapezoid-fix-summary
+original_pi_km_daily <- daily_parameter_comparison(
+  bob_pi_fit,
+  original_pi_km_stan_fit
+)
+original_pi_ko_daily <- daily_parameter_comparison(
+  bob_pi_fit,
+  original_pi_ko_stan_fit
+)
+original_trap_daily <- daily_parameter_comparison(
+  bob_ar_fit,
+  original_trap_stan_fit
+)
+
+pi_sm_parameters <- c(
+  "GPP_daily",
+  "ER_daily",
+  "K600_daily",
+  "K600_daily_sdlog",
+  "err_proc_iid_sigma"
+)
+trap_fix_fits <- list(
+  list("IID", "Bob", pi_daily_comparison, "bob", bob_pi_fit, c("GPP", "ER", "K", "Ksd", "Kmean", "sigproc")),
+  list("IID", paste("original", sm_pi_model_name), original_pi_km_daily, "sm", original_pi_km_stan_fit, pi_sm_parameters),
+  list("IID", paste("fixed", sm_pi_model_name), pi_daily_comparison, "sm", sm_pi_stan_fit, pi_sm_parameters),
+  list("IID", paste("original", sm_pi_ko_model_name), original_pi_ko_daily, "sm", original_pi_ko_stan_fit, pi_sm_parameters),
+  list("IID", paste("fixed", sm_pi_ko_model_name), pi_ko_daily_comparison, "sm", sm_pi_ko_stan_fit, pi_sm_parameters),
+  list("AR(1) light", "Bob", ar_daily_comparison, "bob", bob_ar_fit, c("GPP", "ER", "K", "Ksd", "Kmean", "phi", "sigproc", "alpha")),
+  list("AR(1) light", paste("Euler", sm_ar_model_name), ar_daily_comparison, "sm", sm_ar_stan_fit, ar_sm_parameters),
+  list("AR(1) light", paste("original", sm_trap_model_name), original_trap_daily, "sm", original_trap_stan_fit, ar_sm_parameters),
+  list("AR(1) light", paste("fixed", sm_trap_model_name), trap_daily, "sm", sm_trap_stan_fit, ar_sm_parameters)
+)
+
+trap_fix_summary <- do.call(
+  rbind,
+  lapply(trap_fix_fits, function(x) {
+    daily <- x[[3]]
+    prefix <- paste0(x[[4]], "_median")
+    stats <- lapply(c("GPP", "ER", "K600"), function(parameter) {
+      d <- daily[daily$parameter == parameter, ]
+      c(mean = mean(d[[prefix]]), rmse = rmse(d$bob_median, d[[prefix]]))
+    })
+    diagnostics <- sampler_diagnostics(x[[5]], x[[2]], x[[6]])
+    data.frame(
+      model_type = x[[1]],
+      model = x[[2]],
+      GPP_mean = stats[[1]][["mean"]],
+      ER_mean = stats[[2]][["mean"]],
+      K600_mean = stats[[3]][["mean"]],
+      GPP_RMSE_vs_Bob = stats[[1]][["rmse"]],
+      ER_RMSE_vs_Bob = stats[[2]][["rmse"]],
+      K600_RMSE_vs_Bob = stats[[3]][["rmse"]],
+      divergences = diagnostics$divergences,
+      max_Rhat = diagnostics$max_Rhat,
+      min_n_eff = diagnostics$min_n_eff
+    )
+  })
+)
+```
+
+The IID fits' within-day DO residuals, computed as in the IID section. The original `km` model's residuals are nearly perfectly autocorrelated because its trajectory drifts away from the data; a lag-1 autocorrelation near Bob's means the model steps from the observations as his does.
+
+```{r}
+#| label: trapezoid-fix-pi-residuals
+original_pi_km_mu <- posterior_median(
+  original_pi_km_stan_fit,
+  "DO_mod_partial",
+  c(2, 3)
+)
+trap_fix_pi_residuals <- list(
+  bob = pi_residuals$bob,
+  original_km = within_day_residuals(original_pi_km_mu),
+  fixed_km = pi_residuals$km,
+  original_ko = within_day_residuals(
+    posterior_median(original_pi_ko_stan_fit, "DO_mod_partial", c(2, 3))
+  ),
+  fixed_ko = pi_residuals$ko
+)
+is_iid <- trap_fix_summary$model_type == "IID"
+trap_fix_summary$DO_RMSE <- NA_real_
+trap_fix_summary$residual_lag1_ACF <- NA_real_
+trap_fix_summary$DO_RMSE[is_iid] <- vapply(
+  trap_fix_pi_residuals,
+  function(x) sqrt(mean(x^2)),
+  numeric(1)
+)
+trap_fix_summary$residual_lag1_ACF[is_iid] <- vapply(
+  trap_fix_pi_residuals,
+  lag1_acf,
+  numeric(1)
+)
+knitr::kable(trap_fix_summary, digits = 3)
+```
+
+```{r}
+#| label: fig-trapezoid-fix-km-do
+#| fig-cap: "IID process-error models with deficit_src = \"DO_mod\": modeled DO over the first three days from the original and fixed trapezoid models and Bob's model (points are observed)."
+km_fix_labels <- c(
+  paste("Bob:", basename(bob_pi_stan_file)),
+  paste("original", sm_pi_model_name),
+  paste("fixed", sm_pi_model_name)
+)
+km_fix_do <- do.call(
+  rbind,
+  Map(
+    function(mu, model) {
+      data.frame(
+        solar.time = gallatin$solar.time[show_rows],
+        DO = as.vector(mu)[show_rows],
+        model = model
+      )
+    },
+    list(bob_pi_mu, original_pi_km_mu, sm_pi_mu),
+    km_fix_labels
+  )
+)
+km_fix_do$model <- factor(km_fix_do$model, levels = km_fix_labels)
+plot_trap_fix_km_do <- ggplot2::ggplot(
+  km_fix_do,
+  ggplot2::aes(x = solar.time, y = DO, color = model)
 ) +
-  ggplot2::geom_abline(slope = 1, intercept = 0, linetype = 2, color = "grey50") +
   ggplot2::geom_point(
-    alpha = 0.18,
-    size = 0.45,
-    color = model_colors[["streamMetabolizer"]]
+    data = data.frame(
+      solar.time = gallatin$solar.time[show_rows],
+      DO = gallatin$oxy[show_rows]
+    ),
+    ggplot2::aes(x = solar.time, y = DO),
+    inherit.aes = FALSE,
+    size = 0.7,
+    alpha = 0.6,
+    color = model_colors[["observed"]]
   ) +
-  ggplot2::coord_equal() +
+  ggplot2::geom_line(linewidth = 0.55) +
+  ggplot2::scale_color_manual(
+    values = setNames(
+      c(model_colors[["Bob"]], "#CC79A7", model_colors[["streamMetabolizer"]]),
+      km_fix_labels
+    )
+  ) +
+  ggplot2::guides(color = ggplot2::guide_legend(ncol = 1)) +
   ggplot2::labs(
-    title = "IID process error: within-day DO residuals",
-    x = "Bob process residual",
-    y = "streamMetabolizer process residual"
+    title = "IID process error, deficit_src = \"DO_mod\": original vs. fixed trapezoid model",
+    subtitle = model_subtitle(
+      paste(c("original and fixed"), sm_pi_model_name),
+      bob_pi_stan_file
+    ),
+    x = "Solar time",
+    y = do_ylab,
+    color = NULL
   ) +
   plot_theme
-
-plot_proc_do_predictions
-plot_proc_residual_comparison
+plot_trap_fix_km_do
 ```
+
+```{r}
+#| label: fig-trapezoid-fix
+#| fig-cap: "Daily GPP, ER, and K600 posterior medians from Bob's models and the original and fixed trapezoid streamMetabolizer models, over time and against Bob's (dashed 1:1 line)."
+#| fig-height: 8
+trap_fix_palette <- c("#CC79A7", "#0072B2", "#E69F00", "#009E73", "#56B4E9")
+trap_fix_long <- function(model_type) {
+  rows <- Filter(function(x) x[[1]] == model_type, trap_fix_fits)
+  do.call(
+    rbind,
+    lapply(rows, function(x) {
+      data.frame(
+        date = x[[3]]$date,
+        parameter = x[[3]]$parameter,
+        model = x[[2]],
+        median = x[[3]][[paste0(x[[4]], "_median")]],
+        bob_median = x[[3]]$bob_median
+      )
+    })
+  )
+}
+trap_fix_colors <- function(data) {
+  models <- setdiff(unique(data$model), "Bob")
+  c(
+    Bob = model_colors[["Bob"]],
+    setNames(trap_fix_palette[seq_along(models)], models)
+  )
+}
+trap_fix_timeseries_plot <- function(data, title, subtitle) {
+  data$model <- factor(data$model, levels = unique(data$model))
+  ggplot2::ggplot(data, ggplot2::aes(x = date, y = median, color = model)) +
+    ggplot2::geom_line(linewidth = 0.55) +
+    ggplot2::geom_point(size = 1) +
+    ggplot2::facet_wrap(~parameter, ncol = 1, scales = "free_y") +
+    ggplot2::scale_color_manual(values = trap_fix_colors(data)) +
+    ggplot2::guides(color = ggplot2::guide_legend(ncol = 2)) +
+    ggplot2::labs(
+      title = title,
+      subtitle = subtitle,
+      x = NULL,
+      y = "Posterior median",
+      color = NULL
+    ) +
+    plot_theme
+}
+trap_fix_vs_bob_plot <- function(data, title, subtitle) {
+  data <- data[data$model != "Bob", ]
+  data$model <- factor(data$model, levels = unique(data$model))
+  ggplot2::ggplot(
+    data,
+    ggplot2::aes(x = bob_median, y = median, color = model)
+  ) +
+    ggplot2::geom_abline(
+      slope = 1,
+      intercept = 0,
+      linetype = 2,
+      color = "grey50"
+    ) +
+    ggplot2::geom_point(size = 1.5, alpha = 0.8) +
+    ggplot2::facet_wrap(~parameter, scales = "free") +
+    ggplot2::scale_color_manual(values = trap_fix_colors(data)) +
+    ggplot2::guides(color = ggplot2::guide_legend(ncol = 2)) +
+    ggplot2::labs(
+      title = title,
+      subtitle = subtitle,
+      x = "Bob's median",
+      y = "streamMetabolizer median",
+      color = NULL
+    ) +
+    plot_theme
+}
+
+trap_fix_pi_subtitle <- model_subtitle(
+  paste("original and fixed", c(sm_pi_model_name, sm_pi_ko_model_name)),
+  bob_pi_stan_file
+)
+trap_fix_ar_subtitle <- model_subtitle(
+  c(
+    paste("Euler", sm_ar_model_name),
+    paste("original and fixed", sm_trap_model_name)
+  ),
+  bob_ar_stan_file
+)
+plot_trap_fix_pi_timeseries <- trap_fix_timeseries_plot(
+  trap_fix_long("IID"),
+  "IID process error: original vs. fixed trapezoid models, daily posterior medians",
+  trap_fix_pi_subtitle
+)
+plot_trap_fix_pi_vs_bob <- trap_fix_vs_bob_plot(
+  trap_fix_long("IID"),
+  "IID process error: original vs. fixed trapezoid models against Bob's",
+  trap_fix_pi_subtitle
+)
+plot_trap_fix_ar_timeseries <- trap_fix_timeseries_plot(
+  trap_fix_long("AR(1) light"),
+  "AR(1) light model: original vs. fixed trapezoid model, daily posterior medians",
+  trap_fix_ar_subtitle
+)
+plot_trap_fix_ar_vs_bob <- trap_fix_vs_bob_plot(
+  trap_fix_long("AR(1) light"),
+  "AR(1) light model: original vs. fixed trapezoid model against Bob's",
+  trap_fix_ar_subtitle
+)
+
+plot_trap_fix_pi_timeseries
+plot_trap_fix_pi_vs_bob
+plot_trap_fix_ar_timeseries
+plot_trap_fix_ar_vs_bob
+```
+
+## Observation-error trapezoid models with `deficit_src = "DO_obs"`
+
+The trapezoid models *with* observation error and `deficit_src = "DO_obs"` (`oi_tr_*ko`, `oipi_tr_*ko`) have the same pattern as the original `pi_tr_*ko` model: the step to `DO_mod[i+1]` (`DO_mod_partial[i+1]` for `oipi`) includes `- KO2_inst[i+1] .* DO_obs[i+1]`, and `DO_obs[i+1]` is then scored against that prediction. The step can't be solved for `DO_obs[i+1]` here, because the observation is scored against a modeled DO, not the other way around. But the density still needs the same correction. Write `a = KO2[i+1] * dt / 2` and let `m` be the rest of the prediction:
+
+- **`oi`:** `DO_obs[i+1] ~ normal(m - a * DO_obs[i+1], sigma_obs)` means `(1 + a) * DO_obs[i+1] - m` is normal, so the density of `DO_obs[i+1]` has a factor `1 + a`, the same Jacobian the original `pi` model left out.
+- **`oipi`:** integrating `normal(DO_mod[i+1] | m - a * DO_obs[i+1], sigma_proc) * normal(DO_obs[i+1] | DO_mod[i+1], sigma_obs)` over both gives `1 / (1 + a)`, so the same factor is missing.
+
+In both cases the missing factor grows with K600, so it pulls K600 down. The same argument holds for `oipp_tr_*ko` and `oipipp_tr_*ko`. `mm_generate_mcmc_file()` now adds the missing term to the model block of all of these models:
+
+```stan
+for(i in 1:(n-1)) {
+  target += log1p(KO2_inst[i+1] * timestep / 2.0);
+}
+```
+
+For the `pi` models this term is exactly what the implicit solve does, so it is the same fix written differently. Below, "original" is the generated file from before the fix (`original_models/b_Kn_oi_tr_plrcko.stan` and `b_Kn_oipi_tr_plrcko.stan`, kept without a header so they match the earlier files exactly), and "Jacobian" is the test file in `test_models/jacobian/`, which matches the regenerated file apart from its header. None of the comparisons above use these models (the state-space model in Bob's script uses `deficit_src = "DO_mod"`), and the Gallatin data have no known truth, so these tests use simulated data. Ten days of streamMetabolizer's example light, temperature, and DO saturation at 0.5 m depth, with known daily GPP, ER, and K600 (around 30, as at the Gallatin), are integrated with 100 Euler substeps per 10-minute step, so no model's discretization matches the simulation. Observation error is added at two levels: SD 0.03 mg/L, a typical sensor, and 0.2 mg/L, a noisy one. Each scenario is fitted with the original and Jacobian `ko` models and, for reference, the `km` model, which doesn't put `DO_obs[i+1]` in its prediction. The K600 prior is centered at 20, away from the truth.
+
+```{r}
+#| label: oi-ko-sim-data
+simulate_do_data <- function(obs_sd, K600_mean = 30, seed = 20261206) {
+  set.seed(seed)
+  d <- as.data.frame(data_metab("10", "10"))
+  d$depth <- 0.5
+  n_day <- nrow(d) / 144
+  day <- rep(seq_len(n_day), each = 144)
+  truth <- data.frame(
+    date = unique(as.Date(lubridate::floor_date(d$solar.time - 4 * 3600, "day"))),
+    GPP = stats::runif(n_day, 3, 6),
+    ER = -stats::runif(n_day, 4, 7),
+    K600 = K600_mean * exp(stats::rnorm(n_day, 0, 0.1))
+  )
+  light_frac <- d$light / stats::ave(d$light, day)
+  k_conv <- convert_k600_to_kGAS(1, d$temp.water)
+  dt <- 10 / 1440
+  substeps <- 100
+  DO <- numeric(nrow(d))
+  DO[1] <- d$DO.sat[1]
+  for (i in seq_len(nrow(d) - 1)) {
+    x <- DO[i]
+    j <- day[i]
+    for (s in seq_len(substeps)) {
+      w <- (s - 0.5) / substeps
+      lf <- (1 - w) * light_frac[i] + w * light_frac[i + 1]
+      sat <- (1 - w) * d$DO.sat[i] + w * d$DO.sat[i + 1]
+      kc <- (1 - w) * k_conv[i] + w * k_conv[i + 1]
+      rate <- (truth$GPP[j] * lf + truth$ER[j]) / d$depth[i] +
+        truth$K600[j] * kc * (sat - x)
+      x <- x + rate * dt / substeps
+    }
+    DO[i + 1] <- x
+  }
+  d$DO.obs <- DO + stats::rnorm(nrow(d), 0, obs_sd)
+  list(data = d, truth = truth)
+}
+
+oi_ko_models <- list(
+  "oi_tr_ko original" = file.path(original_model_dir, "b_Kn_oi_tr_plrcko.stan"),
+  "oi_tr_ko Jacobian" = file.path(analysis_dir, "test_models", "jacobian", "b_Kn_oi_tr_plrcko.stan"),
+  "oi_tr_km" = mm_name("bayes", pool_K600 = "normal", err_obs_iid = TRUE, err_proc_iid = FALSE, deficit_src = "DO_mod"),
+  "oipi_tr_ko original" = file.path(original_model_dir, "b_Kn_oipi_tr_plrcko.stan"),
+  "oipi_tr_ko Jacobian" = file.path(analysis_dir, "test_models", "jacobian", "b_Kn_oipi_tr_plrcko.stan"),
+  "oipi_tr_km" = mm_name("bayes", pool_K600 = "normal", err_obs_iid = TRUE, err_proc_iid = TRUE, deficit_src = "DO_mod")
+)
+oi_ko_model_code <- lapply(oi_ko_models, \(x) readLines(mm_locate_filename(x)))
+
+fit_oi_ko_scenario <- function(sim) {
+  lapply(oi_ko_models, function(model_name) {
+    fit <- metab(
+      specs = specs(
+        model_name,
+        K600_daily_meanlog_meanlog = log(20),
+        K600_daily_meanlog_sdlog = 1,
+        n_chains = chains,
+        n_cores = cores,
+        burnin_steps = warmup,
+        saved_steps = iter - warmup,
+        stan_engine = "rstan",
+        verbose = FALSE
+      ),
+      data = sim$data
+    )
+    list(params = get_params(fit), stan_fit = get_mcmc(fit))
+  })
+}
+oi_ko_sims <- list(
+  "0.03" = simulate_do_data(0.03),
+  "0.2" = simulate_do_data(0.2)
+)
+```
+
+```{r}
+#| label: fit-oi-ko-sim-low-noise
+#| cache: true
+#| cache.extra: !expr cache_key(oi_ko_sims[["0.03"]], oi_ko_model_code)
+oi_ko_fits_low <- fit_oi_ko_scenario(oi_ko_sims[["0.03"]])
+```
+
+```{r}
+#| label: fit-oi-ko-sim-high-noise
+#| cache: true
+#| cache.extra: !expr cache_key(oi_ko_sims[["0.2"]], oi_ko_model_code)
+oi_ko_fits_high <- fit_oi_ko_scenario(oi_ko_sims[["0.2"]])
+```
+
+Each fit's mean ratio of the daily posterior medians to the true daily values, and its sampler diagnostics. A ratio of 1 is unbiased. Each scenario is one simulated data set, so differences of a few percent are within sampling noise.
+
+```{r}
+#| label: oi-ko-sim-summary
+oi_ko_sim_summary <- do.call(
+  rbind,
+  Map(
+    function(fits, obs_sd) {
+      truth <- oi_ko_sims[[obs_sd]]$truth
+      do.call(
+        rbind,
+        Map(
+          function(fit, model) {
+            p <- fit$params
+            diagnostics <- sampler_diagnostics(
+              fit$stan_fit,
+              model,
+              c("GPP_daily", "ER_daily", "K600_daily")
+            )
+            data.frame(
+              obs_sd = as.numeric(obs_sd),
+              model = model,
+              GPP_ratio = mean(p$GPP.daily / truth$GPP),
+              ER_ratio = mean(p$ER.daily / truth$ER),
+              K600_ratio = mean(p$K600.daily / truth$K600),
+              divergences = diagnostics$divergences,
+              max_Rhat = diagnostics$max_Rhat,
+              min_n_eff = diagnostics$min_n_eff
+            )
+          },
+          fits,
+          names(fits)
+        )
+      )
+    },
+    list(oi_ko_fits_low, oi_ko_fits_high),
+    names(oi_ko_sims)
+  )
+)
+row.names(oi_ko_sim_summary) <- NULL
+knitr::kable(oi_ko_sim_summary, digits = 3)
+```
+
+The daily posterior medians and 95% intervals against the true values show where the original and fixed `ko` models differ. The fixed models are the regenerated files with the Jacobian term.
+
+```{r}
+#| label: oi-ko-sim-plot-data
+oi_ko_labels <- c(
+  "original" = "original ko",
+  "Jacobian" = "fixed ko (Jacobian)",
+  "km" = "km (reference)"
+)
+oi_ko_colors <- setNames(
+  c("#CC79A7", "#0072B2", "#999999"),
+  oi_ko_labels
+)
+oi_ko_daily <- do.call(
+  rbind,
+  Map(
+    function(fits, obs_sd) {
+      truth <- oi_ko_sims[[obs_sd]]$truth
+      do.call(
+        rbind,
+        Map(
+          function(fit, model) {
+            p <- fit$params
+            version <- if (grepl("original", model)) {
+              "original"
+            } else if (grepl("Jacobian", model)) {
+              "Jacobian"
+            } else {
+              "km"
+            }
+            do.call(
+              rbind,
+              lapply(c("GPP", "ER", "K600"), function(parameter) {
+                q <- rstan::summary(
+                  fit$stan_fit,
+                  pars = paste0(parameter, "_daily"),
+                  probs = c(0.025, 0.5, 0.975)
+                )$summary
+                data.frame(
+                  noise = paste("observation error SD", obs_sd, "mg/L"),
+                  family = sub("_.*", "", model),
+                  model = oi_ko_labels[[version]],
+                  parameter = parameter,
+                  date = p$date,
+                  median = q[, "50%"],
+                  lower = q[, "2.5%"],
+                  upper = q[, "97.5%"],
+                  truth = truth[[parameter]]
+                )
+              })
+            )
+          },
+          fits,
+          names(fits)
+        )
+      )
+    },
+    list(oi_ko_fits_low, oi_ko_fits_high),
+    names(oi_ko_sims)
+  )
+)
+oi_ko_daily$model <- factor(oi_ko_daily$model, levels = oi_ko_labels)
+oi_ko_daily$parameter <- factor(
+  oi_ko_daily$parameter,
+  levels = c("GPP", "ER", "K600")
+)
+
+oi_ko_daily_plot <- function(family) {
+  data <- oi_ko_daily[oi_ko_daily$family == family, ]
+  truth <- unique(data[c("noise", "parameter", "date", "truth")])
+  ggplot2::ggplot(data, ggplot2::aes(x = date, y = median, color = model)) +
+    ggplot2::geom_line(
+      data = truth,
+      ggplot2::aes(x = date, y = truth),
+      inherit.aes = FALSE,
+      color = model_colors[["observed"]],
+      linewidth = 0.5
+    ) +
+    ggplot2::geom_pointrange(
+      ggplot2::aes(ymin = lower, ymax = upper),
+      position = ggplot2::position_dodge(width = 0.6),
+      size = 0.2,
+      linewidth = 0.4
+    ) +
+    ggplot2::facet_grid(parameter ~ noise, scales = "free_y") +
+    ggplot2::scale_color_manual(values = oi_ko_colors) +
+    ggplot2::labs(
+      title = paste0(
+        family,
+        "_tr, deficit_src = \"DO_obs\": original vs. fixed ko model"
+      ),
+      subtitle = "Simulated data; black line is the truth, points are posterior medians with 95% intervals",
+      x = NULL,
+      y = "Daily value",
+      color = NULL
+    ) +
+    plot_theme
+}
+```
+
+```{r}
+#| label: fig-oi-ko-sim-oi
+#| fig-cap: "Observation-error-only trapezoid models (oi_tr) on simulated data: daily GPP, ER, and K600 from the original and fixed ko models and the km model, against the truth, at two levels of observation error."
+#| fig-height: 8
+plot_oi_ko_sim_oi <- oi_ko_daily_plot("oi")
+plot_oi_ko_sim_oi
+```
+
+```{r}
+#| label: fig-oi-ko-sim-oipi
+#| fig-cap: "State-space trapezoid models (oipi_tr) on simulated data: daily GPP, ER, and K600 from the original and fixed ko models and the km model, against the truth, at two levels of observation error."
+#| fig-height: 8
+plot_oi_ko_sim_oipi <- oi_ko_daily_plot("oipi")
+plot_oi_ko_sim_oipi
+```
+
+```{r}
+#| label: fig-oi-ko-sim-ratio
+#| fig-cap: "Mean ratio of the daily posterior medians to the true values for each model on simulated data (dashed line: unbiased). Grey lines join the original and fixed ko models."
+#| fig-height: 5
+oi_ko_ratio <- do.call(
+  rbind,
+  lapply(c("GPP", "ER", "K600"), function(parameter) {
+    data.frame(
+      noise = paste("observation error SD", oi_ko_sim_summary$obs_sd, "mg/L"),
+      family = sub("_.*", "", oi_ko_sim_summary$model),
+      model = oi_ko_labels[ifelse(
+        grepl("original", oi_ko_sim_summary$model),
+        "original",
+        ifelse(grepl("Jacobian", oi_ko_sim_summary$model), "Jacobian", "km")
+      )],
+      parameter = parameter,
+      ratio = oi_ko_sim_summary[[paste0(parameter, "_ratio")]]
+    )
+  })
+)
+oi_ko_ratio$model <- factor(oi_ko_ratio$model, levels = oi_ko_labels)
+oi_ko_ratio$parameter <- factor(
+  oi_ko_ratio$parameter,
+  levels = c("GPP", "ER", "K600")
+)
+oi_ko_arrows <- merge(
+  oi_ko_ratio[oi_ko_ratio$model == oi_ko_labels[["original"]], ],
+  oi_ko_ratio[oi_ko_ratio$model == oi_ko_labels[["Jacobian"]], ],
+  by = c("noise", "family", "parameter"),
+  suffixes = c("_original", "_fixed")
+)
+plot_oi_ko_sim_ratio <- ggplot2::ggplot(
+  oi_ko_ratio,
+  ggplot2::aes(x = ratio, y = family, color = model)
+) +
+  ggplot2::geom_vline(xintercept = 1, linetype = "dashed", color = "grey50") +
+  ggplot2::geom_segment(
+    data = oi_ko_arrows,
+    ggplot2::aes(
+      x = ratio_original,
+      xend = ratio_fixed,
+      y = family,
+      yend = family
+    ),
+    inherit.aes = FALSE,
+    color = "grey60"
+  ) +
+  ggplot2::geom_point(size = 2.2) +
+  ggplot2::facet_grid(parameter ~ noise) +
+  ggplot2::scale_color_manual(values = oi_ko_colors) +
+  ggplot2::labs(
+    title = "Original vs. fixed ko models on simulated data",
+    subtitle = "Mean ratio of daily posterior medians to the truth",
+    x = "Estimate / truth",
+    y = NULL,
+    color = NULL
+  ) +
+  plot_theme
+plot_oi_ko_sim_ratio
+```
+
+With a typical sensor (SD 0.03 mg/L), the Jacobian term changes K600 by 2% or less, and every model is within 2% of the truth. With a noisy sensor (SD 0.2 mg/L), the original `ko` models give low K600 (0.88 for `oi`, 0.76 for `oipi`). With the term, `oi` moves to 0.93 and `oipi` to 1.37, which is close to the `km` model (1.33). The `oipi` estimate is further from the truth, so the case for the fix is not a smaller error in this one data set: it is that the original `ko` likelihood is not the density of the data, and with the term `ko` agrees with `km`. The overshoot at high noise is shared by the `oipi` models and is a separate problem. The `oipi` fits also have divergences at both noise levels (hundreds at SD 0.2), and each scenario is one simulated data set, so the size of the effect is not pinned down.
+
+### Fits to the Gallatin data
+
+The same comparison on the Gallatin data shows how much the fix moves the estimates on a real stream. There is no truth here, so the reference points are the `km` models and Bob's state-space model, `metab_oipi_2.stan`, which computes reaeration from the modeled DO as `km` does. The `oipi_tr_km` fit is the state-space fit from the start of this document; the `oi` models have observation error only, so they use the same specs without the process-error SD. The estimated observation-error SD, `err_obs_iid_sigma`, says which of the two simulated scenarios the Gallatin data resemble.
+
+```{r}
+#| label: oi-ko-gallatin-specs
+gallatin_oi_km_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = TRUE,
+  err_proc_iid = FALSE,
+  deficit_src = "DO_mod"
+)
+gallatin_oi_ko_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = TRUE,
+  err_proc_iid = FALSE,
+  deficit_src = "DO_obs"
+)
+gallatin_oipi_ko_model_name <- mm_name(
+  type = "bayes",
+  pool_K600 = "normal",
+  err_obs_iid = TRUE,
+  err_proc_iid = TRUE,
+  deficit_src = "DO_obs"
+)
+gallatin_oi_specs <- sm_specs(gallatin_oi_km_model_name)
+original_oi_ko_path <- original_model_path("b_Kn_oi_tr_plrcko.stan")
+original_oipi_ko_path <- original_model_path("b_Kn_oipi_tr_plrcko.stan")
+
+# revise() evaluates its arguments inside the specs list, so the model must
+# come from a variable that isn't a specs element (such as `model_name`).
+fit_gallatin_model <- function(specs, model_file) {
+  fit <- metab(
+    specs = revise(specs, model_name = model_file),
+    data = sm_data,
+    info = c(site = "Gallatin downstream", source = "Hall comparison")
+  )
+  # Compare the full path: the original and fixed files share a file name.
+  if (!identical(get_specs(fit)$model_name, model_file)) {
+    stop("Fitted ", get_specs(fit)$model_name, " instead of ", model_file)
+  }
+  list(fit = fit, stan_fit = get_stanfit(fit))
+}
+
+# The fit chunks are cached, so the check above doesn't run on a cache hit.
+# This one runs on every render: the fixed models have the Jacobian term
+# (`log1p`) and the original ones don't.
+check_jacobian_term <- function(gallatin_fit, expected) {
+  has_term <- grepl("log1p", gallatin_fit$stan_fit@stanmodel@model_code)
+  if (has_term != expected) {
+    stop(
+      get_specs(gallatin_fit$fit)$model_name,
+      if (expected) " lacks" else " has",
+      " the Jacobian term"
+    )
+  }
+}
+```
+
+```{r}
+#| label: fit-gallatin-oi-km
+#| cache: true
+#| cache.extra: !expr cache_key(gallatin_oi_specs, sm_data, readLines(mm_locate_filename(gallatin_oi_km_model_name)))
+gallatin_oi_km <- fit_gallatin_model(gallatin_oi_specs, gallatin_oi_km_model_name)
+```
+
+```{r}
+#| label: fit-gallatin-oi-ko-original
+#| cache: true
+#| cache.extra: !expr cache_key(gallatin_oi_specs, sm_data, readLines(original_oi_ko_path))
+gallatin_oi_ko_original <- fit_gallatin_model(gallatin_oi_specs, original_oi_ko_path)
+```
+
+```{r}
+#| label: fit-gallatin-oi-ko-fixed
+#| cache: true
+#| cache.extra: !expr cache_key(gallatin_oi_specs, sm_data, readLines(mm_locate_filename(gallatin_oi_ko_model_name)))
+gallatin_oi_ko_fixed <- fit_gallatin_model(gallatin_oi_specs, gallatin_oi_ko_model_name)
+```
+
+```{r}
+#| label: fit-gallatin-oipi-ko-original
+#| cache: true
+#| cache.extra: !expr cache_key(sm_oipi_specs, sm_data, readLines(original_oipi_ko_path))
+gallatin_oipi_ko_original <- fit_gallatin_model(sm_oipi_specs, original_oipi_ko_path)
+```
+
+```{r}
+#| label: fit-gallatin-oipi-ko-fixed
+#| cache: true
+#| cache.extra: !expr cache_key(sm_oipi_specs, sm_data, readLines(mm_locate_filename(gallatin_oipi_ko_model_name)))
+gallatin_oipi_ko_fixed <- fit_gallatin_model(sm_oipi_specs, gallatin_oipi_ko_model_name)
+```
+
+Each fit's mean daily posterior medians, the RMSE of its daily medians against Bob's state-space model, the posterior median of the observation-error SD, and sampler diagnostics.
+
+```{r}
+#| label: oi-ko-gallatin-summary
+check_jacobian_term(gallatin_oi_ko_original, FALSE)
+check_jacobian_term(gallatin_oi_ko_fixed, TRUE)
+check_jacobian_term(gallatin_oipi_ko_original, FALSE)
+check_jacobian_term(gallatin_oipi_ko_fixed, TRUE)
+gallatin_oi_ko_fits <- list(
+  list("oi", "original ko", gallatin_oi_ko_original$stan_fit),
+  list("oi", "fixed ko (Jacobian)", gallatin_oi_ko_fixed$stan_fit),
+  list("oi", "km (reference)", gallatin_oi_km$stan_fit),
+  list("oipi", "original ko", gallatin_oipi_ko_original$stan_fit),
+  list("oipi", "fixed ko (Jacobian)", gallatin_oipi_ko_fixed$stan_fit),
+  list("oipi", "km (reference)", sm_oipi_stan_fit)
+)
+gallatin_oi_ko_daily <- do.call(
+  rbind,
+  lapply(gallatin_oi_ko_fits, function(x) {
+    daily <- daily_parameter_comparison(bob_oipi_fit, x[[3]])
+    data.frame(
+      family = x[[1]],
+      model = x[[2]],
+      date = daily$date,
+      parameter = daily$parameter,
+      median = daily$sm_median,
+      lower = daily$sm_lower,
+      upper = daily$sm_upper,
+      bob_median = daily$bob_median,
+      bob_lower = daily$bob_lower,
+      bob_upper = daily$bob_upper
+    )
+  })
+)
+
+gallatin_oi_ko_summary <- do.call(
+  rbind,
+  lapply(gallatin_oi_ko_fits, function(x) {
+    daily <- gallatin_oi_ko_daily[
+      gallatin_oi_ko_daily$family == x[[1]] &
+        gallatin_oi_ko_daily$model == x[[2]],
+    ]
+    stats <- lapply(c("GPP", "ER", "K600"), function(parameter) {
+      d <- daily[daily$parameter == parameter, ]
+      c(mean = mean(d$median), rmse = rmse(d$bob_median, d$median))
+    })
+    parameters <- c(
+      "GPP_daily",
+      "ER_daily",
+      "K600_daily",
+      "K600_daily_sdlog",
+      "err_obs_iid_sigma",
+      if (x[[1]] == "oipi") "err_proc_iid_sigma"
+    )
+    diagnostics <- sampler_diagnostics(x[[3]], x[[2]], parameters)
+    data.frame(
+      family = x[[1]],
+      model = x[[2]],
+      GPP_mean = stats[[1]][["mean"]],
+      ER_mean = stats[[2]][["mean"]],
+      K600_mean = stats[[3]][["mean"]],
+      GPP_RMSE_vs_Bob = stats[[1]][["rmse"]],
+      ER_RMSE_vs_Bob = stats[[2]][["rmse"]],
+      K600_RMSE_vs_Bob = stats[[3]][["rmse"]],
+      obs_sd_median = stan_summary(x[[3]], "err_obs_iid_sigma")$median,
+      divergences = diagnostics$divergences,
+      max_Rhat = diagnostics$max_Rhat,
+      min_n_eff = diagnostics$min_n_eff
+    )
+  })
+)
+bob_oipi_daily <- unique(gallatin_oi_ko_daily[
+  gallatin_oi_ko_daily$family == "oipi",
+  c("date", "parameter", "bob_median", "bob_lower", "bob_upper")
+])
+bob_oipi_diagnostics <- sampler_diagnostics(
+  bob_oipi_fit,
+  "Bob",
+  c("GPP", "ER", "K", "Ksd", "sigproc", "sigobs")
+)
+gallatin_oi_ko_summary <- rbind(
+  gallatin_oi_ko_summary,
+  data.frame(
+    family = "oipi",
+    model = paste("Bob:", basename(bob_oipi_stan_file)),
+    GPP_mean = mean(bob_oipi_daily$bob_median[bob_oipi_daily$parameter == "GPP"]),
+    ER_mean = mean(bob_oipi_daily$bob_median[bob_oipi_daily$parameter == "ER"]),
+    K600_mean = mean(bob_oipi_daily$bob_median[bob_oipi_daily$parameter == "K600"]),
+    GPP_RMSE_vs_Bob = 0,
+    ER_RMSE_vs_Bob = 0,
+    K600_RMSE_vs_Bob = 0,
+    obs_sd_median = stan_summary(bob_oipi_fit, "sigobs")$median,
+    divergences = bob_oipi_diagnostics$divergences,
+    max_Rhat = bob_oipi_diagnostics$max_Rhat,
+    min_n_eff = bob_oipi_diagnostics$min_n_eff
+  )
+)
+row.names(gallatin_oi_ko_summary) <- NULL
+knitr::kable(gallatin_oi_ko_summary, digits = 3)
+```
+
+```{r}
+#| label: fig-oi-ko-gallatin
+#| fig-cap: "Observation-error trapezoid models on the Gallatin data: daily GPP, ER, and K600 posterior medians with 95% intervals from the original and fixed ko models, the km models, and Bob's state-space model (oipi column only)."
+#| fig-height: 8
+gallatin_plot_data <- rbind(
+  gallatin_oi_ko_daily[c("family", "model", "date", "parameter", "median", "lower", "upper")],
+  data.frame(
+    family = "oipi",
+    model = "Bob: metab_oipi_2.stan",
+    date = bob_oipi_daily$date,
+    parameter = bob_oipi_daily$parameter,
+    median = bob_oipi_daily$bob_median,
+    lower = bob_oipi_daily$bob_lower,
+    upper = bob_oipi_daily$bob_upper
+  )
+)
+gallatin_plot_data$model <- factor(
+  gallatin_plot_data$model,
+  levels = c(oi_ko_labels, "Bob: metab_oipi_2.stan")
+)
+gallatin_plot_data$parameter <- factor(
+  gallatin_plot_data$parameter,
+  levels = c("GPP", "ER", "K600")
+)
+gallatin_plot_data$family <- paste0(gallatin_plot_data$family, "_tr")
+plot_oi_ko_gallatin <- ggplot2::ggplot(
+  gallatin_plot_data,
+  ggplot2::aes(x = date, y = median, color = model)
+) +
+  ggplot2::geom_pointrange(
+    ggplot2::aes(ymin = lower, ymax = upper),
+    position = ggplot2::position_dodge(width = 0.7),
+    size = 0.15,
+    linewidth = 0.35
+  ) +
+  ggplot2::facet_grid(parameter ~ family, scales = "free_y") +
+  ggplot2::scale_color_manual(
+    values = c(oi_ko_colors, "Bob: metab_oipi_2.stan" = model_colors[["Bob"]])
+  ) +
+  ggplot2::guides(color = ggplot2::guide_legend(ncol = 2)) +
+  ggplot2::labs(
+    title = "Gallatin data: original vs. fixed ko models with observation error",
+    subtitle = model_subtitle(
+      c(gallatin_oi_ko_model_name, gallatin_oipi_ko_model_name),
+      bob_oipi_stan_file
+    ),
+    x = NULL,
+    y = "Posterior median and 95% interval",
+    color = NULL
+  ) +
+  plot_theme
+plot_oi_ko_gallatin
+```
+
+With the Jacobian term, the `ko` models move to the `km` models' K600: from 55.4 to 63.9 for `oi` (62.9 for `km`) and from 26.5 to 35.4 for `oipi` (35.0 for `km`, and 30.3 for Bob's state-space model). GPP and ER move with K600. Two things limit what these fits show:
+
+- The `oi` models agree on mean K600 but don't fit the data alike. The observation-error SD is 0.34 mg/L in both `ko` fits and 0.074 mg/L in the `km` fit. With observation error only, that SD holds all of the misfit, so the `ko` fits leave much larger residuals than `km`, larger even than in the noisy simulated scenario (0.2 mg/L).
+- None of the `oipi` fits converged, Bob's included: maximum Rhat is 1.95 (original `ko`), 1.63 (fixed `ko`), 2.04 (`km`), and 1.40 (Bob), with minimum effective sample sizes of 4 to 12. In every one, the observation-error SD collapses to about 0.001 mg/L, so the process error absorbs the misfit, as in the state-space comparison above. The `oipi` estimates are unconverged output, not effect sizes. They show the direction of the shift, not its size.
+
+## K600 funnel
+
+The fix removes most of the trapezoid AR(1) model's divergent transitions (867 before the fix), but the fixed model still has 12, against 1 each for Bob's model and the Euler model. They come from the K600 pooling, not from the DO model. Every model here pools daily K600 the same way. Bob's models use `logK ~ normal(Kmean, Ksd)` with `Ksd ~ normal(0, 0.05)`. streamMetabolizer (`pool_K600 = "normal"`) uses `K600_daily ~ lognormal(K600_daily_predlog, K600_daily_sdlog)`, with the same half-normal(0, 0.05) prior on `K600_daily_sdlog`, the day-to-day SD of log K600.
+
+This "centered" form makes a funnel: when `K600_daily_sdlog` is near zero, every day's log K600 must sit within a tiny distance of the mean, so the region the sampler has to explore narrows sharply. A step size that works in the wide part of the funnel is too large in the neck, and the sampler diverges there or gets stuck. In the AR(1) light models, the AR(1) residuals absorb much of the day-to-day variation, so the data let `K600_daily_sdlog` approach zero and the sampler runs into the neck. The IID and state-space fits keep it well away from zero.
+
+For each fit: divergences, the posterior of the pooling SD (`Ksd` for Bob's models, `K600_daily_sdlog` for streamMetabolizer's), and the share of draws in the funnel's neck (SD below 0.02).
+
+```{r}
+#| label: k600-funnel-diagnostics
+# Draws of the K600 pooling SD and mean and of one day's log K600, with each
+# draw's divergence flag. Bob's models use `Ksd`, `Kmean`, and `logK`;
+# streamMetabolizer's use `K600_daily_sdlog`, `K600_daily_predlog`, and
+# `K600_daily`.
+k600_pooling_draws <- function(fit, day = 1) {
+  bob <- "Ksd" %in% fit@model_pars
+  pars <- if (bob) {
+    c("Ksd", "Kmean", paste0("logK[", day, "]"))
+  } else {
+    c("K600_daily_sdlog", "K600_daily_predlog", paste0("K600_daily[", day, "]"))
+  }
+  draws <- rstan::extract(fit, pars = pars, permuted = FALSE)
+  divergent <- vapply(
+    rstan::get_sampler_params(fit, inc_warmup = FALSE),
+    function(x) x[, "divergent__"],
+    numeric(dim(draws)[1])
+  )
+  log_k <- as.vector(draws[, , 3])
+  if (!bob) {
+    log_k <- log(log_k)
+  }
+  data.frame(
+    chain = rep(seq_len(dim(draws)[2]), each = dim(draws)[1]),
+    sdlog = as.vector(draws[, , 1]),
+    log_k_deviation = log_k - as.vector(draws[, , 2]),
+    divergent = as.vector(divergent) == 1
+  )
+}
+
+k600_funnel_row <- function(model_type, model, fit) {
+  draws <- k600_pooling_draws(fit)
+  sd_par <- if ("Ksd" %in% fit@model_pars) "Ksd" else "K600_daily_sdlog"
+  sd_summary <- rstan::summary(fit, pars = sd_par)$summary
+  data.frame(
+    model_type = model_type,
+    model = model,
+    divergences = sum(draws$divergent),
+    divergences_by_chain = paste(
+      tapply(draws$divergent, draws$chain, sum),
+      collapse = "/"
+    ),
+    sdlog_median = stats::median(draws$sdlog),
+    sdlog_q05 = unname(stats::quantile(draws$sdlog, 0.05)),
+    share_below_0.02 = mean(draws$sdlog < 0.02),
+    divergent_sdlog_median = if (any(draws$divergent)) {
+      stats::median(draws$sdlog[draws$divergent])
+    } else {
+      NA_real_
+    },
+    sdlog_n_eff = sd_summary[, "n_eff"],
+    sdlog_Rhat = sd_summary[, "Rhat"],
+    row.names = NULL
+  )
+}
+
+k600_funnel_fits <- list(
+  list("State space", "Bob", bob_oipi_fit),
+  list("State space", sm_oipi_model_name, sm_oipi_stan_fit),
+  list("IID", "Bob", bob_pi_fit),
+  list("IID", paste("fixed", sm_pi_model_name), sm_pi_stan_fit),
+  list("IID", paste("original", sm_pi_model_name), original_pi_km_stan_fit),
+  list("IID", paste("fixed", sm_pi_ko_model_name), sm_pi_ko_stan_fit),
+  list("IID", paste("original", sm_pi_ko_model_name), original_pi_ko_stan_fit),
+  list("AR(1) light", "Bob", bob_ar_fit),
+  list("AR(1) light", paste("Euler", sm_ar_model_name), sm_ar_stan_fit),
+  list("AR(1) light", paste("original", sm_trap_model_name), original_trap_stan_fit),
+  list("AR(1) light", paste("fixed", sm_trap_model_name), sm_trap_stan_fit)
+)
+k600_funnel_summary <- do.call(
+  rbind,
+  lapply(k600_funnel_fits, function(x) k600_funnel_row(x[[1]], x[[2]], x[[3]]))
+)
+knitr::kable(k600_funnel_summary, digits = 3)
+```
+
+Each fit's draws of one day's log K600, as a deviation from the pooled mean, against the pooling SD on a log scale. The funnel narrows to the left. Divergent draws are in red: in the trapezoid fits they pile up in the neck.
+
+```{r}
+#| label: fig-k600-funnel
+#| fig-cap: "AR(1) light models: day 1 log K600 deviation from the pooled mean against the K600 pooling SD, with divergent draws in red."
+#| fig-height: 6
+k600_funnel_plot <- function(fits, title, subtitle = NULL) {
+  draws <- do.call(
+    rbind,
+    lapply(fits, function(x) {
+      cbind(model = x[[2]], k600_pooling_draws(x[[3]]))
+    })
+  )
+  draws$model <- factor(draws$model, levels = unique(draws$model))
+  draws <- draws[order(draws$divergent), ]
+  ggplot2::ggplot(
+    draws,
+    ggplot2::aes(x = sdlog, y = log_k_deviation, color = divergent)
+  ) +
+    ggplot2::geom_point(size = 0.5, alpha = 0.4) +
+    ggplot2::scale_x_log10() +
+    ggplot2::scale_color_manual(
+      values = c(`FALSE` = "grey40", `TRUE` = "#D55E00"),
+      labels = c(`FALSE` = "no", `TRUE` = "yes")
+    ) +
+    ggplot2::facet_wrap(~model, ncol = 2) +
+    ggplot2::guides(
+      color = ggplot2::guide_legend(override.aes = list(size = 2, alpha = 1))
+    ) +
+    ggplot2::labs(
+      title = title,
+      subtitle = subtitle,
+      x = "K600 pooling SD (log scale)",
+      y = "Day 1 log K600 minus pooled mean",
+      color = "Divergent"
+    ) +
+    plot_theme
+}
+ar_funnel_fits <- Filter(\(x) x[[1]] == "AR(1) light", k600_funnel_fits)
+plot_k600_funnel <- k600_funnel_plot(
+  ar_funnel_fits,
+  "AR(1) light models: the K600 funnel",
+  "Pooling SD prior: half-normal(0, 0.05) in every model"
+)
+plot_k600_funnel
+```
+
+### Proposed change: non-centered K600 pooling and a higher `adapt_delta`
+
+Two standard fixes for a funnel, tested here on the fixed trapezoid AR(1) model:
+
+1. **Non-centered pooling.** Sample a standard-normal daily `K600_daily_logz` and compute K600 from it, so the sampler works in a space with no funnel. The model is the same; only the parameters the sampler moves in change. The test file `test_models/noncentered/b_Kn_pclv_tr_plrcko.stan` is the generated, fixed trapezoid model with these changes:
+
+   ```stan
+   parameters {
+     vector[d] K600_daily_logz;          // was: vector<lower=0>[d] K600_daily;
+   }
+   transformed parameters {
+     vector<lower=0>[d] K600_daily;
+     K600_daily = exp(K600_daily_predlog + K600_daily_sdlog * K600_daily_logz);
+   }
+   model {
+     K600_daily_logz ~ std_normal();     // was: K600_daily ~ lognormal(K600_daily_predlog, K600_daily_sdlog);
+   }
+   ```
+
+2. **A higher `adapt_delta`.** Stan's target acceptance rate (default 0.8). A higher value makes the sampler take smaller steps, at some cost in run time. `metab_bayes()` doesn't pass a `control` argument to Stan, so these fits call `rstan::sampling()` directly, with the same data and sampler settings as the `metab()` fits.
+
+Fit the centered model with `adapt_delta = 0.95`, and the non-centered model with the default and with 0.95, to separate the two effects.
+
+```{r}
+#| label: funnel-fit-helper
+trap_path <- mm_locate_filename(sm_trap_model_name)
+noncentered_trap_path <- file.path(
+  analysis_dir,
+  "test_models",
+  "noncentered",
+  sm_trap_model_name
+)
+fit_trap_rstan <- function(path, adapt_delta = 0.8) {
+  rstan::sampling(
+    object = rstan::stan_model(path),
+    data = get_mcmc_data(sm_trap_fit),
+    chains = chains,
+    iter = iter,
+    warmup = warmup,
+    seed = seed,
+    cores = cores,
+    refresh = max(1, floor((iter - warmup) / 10)),
+    control = list(adapt_delta = adapt_delta)
+  )
+}
+```
+
+```{r}
+#| label: fit-funnel-centered-ad95
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(trap_path), 0.95)
+funnel_centered_ad95_fit <- fit_trap_rstan(trap_path, 0.95)
+```
+
+```{r}
+#| label: fit-funnel-noncentered
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(noncentered_trap_path), 0.8)
+funnel_noncentered_fit <- fit_trap_rstan(noncentered_trap_path, 0.8)
+```
+
+```{r}
+#| label: fit-funnel-noncentered-ad95
+#| cache: true
+#| cache.extra: !expr cache_key(sm_ar_specs, sm_data, readLines(noncentered_trap_path), 0.95)
+funnel_noncentered_ad95_fit <- fit_trap_rstan(noncentered_trap_path, 0.95)
+```
+
+The four versions of the fixed trapezoid model, with the funnel diagnostics, the mean of the daily GPP and K600 medians, the K600 RMSE against Bob's AR(1) model, and the total sampling time summed over chains. If the change only fixes sampling, the estimates should stay put while the divergences go away.
+
+```{r}
+#| label: funnel-fix-summary
+funnel_fix_fits <- list(
+  list("centered", 0.8, paste("fixed", sm_trap_model_name), sm_trap_stan_fit),
+  list("centered", 0.95, "centered, adapt_delta 0.95", funnel_centered_ad95_fit),
+  list("non-centered", 0.8, "non-centered", funnel_noncentered_fit),
+  list(
+    "non-centered",
+    0.95,
+    "non-centered, adapt_delta 0.95",
+    funnel_noncentered_ad95_fit
+  )
+)
+funnel_fix_daily <- lapply(
+  funnel_fix_fits,
+  \(x) daily_parameter_comparison(bob_ar_fit, x[[4]])
+)
+funnel_fix_summary <- do.call(
+  rbind,
+  Map(
+    function(x, daily) {
+      funnel <- k600_funnel_row("AR(1) light", x[[3]], x[[4]])
+      gpp <- daily[daily$parameter == "GPP", ]
+      k600 <- daily[daily$parameter == "K600", ]
+      diagnostics <- sampler_diagnostics(x[[4]], x[[3]], ar_sm_parameters)
+      data.frame(
+        K600_pooling = x[[1]],
+        adapt_delta = x[[2]],
+        funnel[c(
+          "divergences",
+          "divergences_by_chain",
+          "sdlog_median",
+          "sdlog_n_eff",
+          "sdlog_Rhat"
+        )],
+        max_Rhat = diagnostics$max_Rhat,
+        min_n_eff = diagnostics$min_n_eff,
+        GPP_mean = mean(gpp$sm_median),
+        K600_mean = mean(k600$sm_median),
+        K600_RMSE_vs_Bob = rmse(k600$bob_median, k600$sm_median),
+        chain_minutes = sum(rstan::get_elapsed_time(x[[4]])) / 60
+      )
+    },
+    funnel_fix_fits,
+    funnel_fix_daily
+  )
+)
+knitr::kable(funnel_fix_summary, digits = 3)
+```
+
+```{r}
+#| label: fig-k600-funnel-fix
+#| fig-cap: "Fixed trapezoid AR(1) light model, centered and non-centered K600 pooling at two adapt_delta values: day 1 log K600 deviation against the K600 pooling SD, with divergent draws in red."
+#| fig-height: 6
+plot_k600_funnel_fix <- k600_funnel_plot(
+  lapply(funnel_fix_fits, \(x) list(NULL, paste(x[[1]], "| adapt_delta", x[[2]]), x[[4]])),
+  "Fixed trapezoid AR(1) light model: removing the funnel's divergences",
+  paste(sm_trap_model_name, "and its non-centered version")
+)
+plot_k600_funnel_fix
+```
+
+The draws are plotted in the same coordinates for all four fits, so the funnel's shape is the same. What changes is whether the sampler can explore it. The non-centered model at the default `adapt_delta` moves the remaining divergences from the neck to the wide end, where the pooling SD is high and some days' K600 is pinned down by the data. That is the opposite trade-off: non-centered sampling works best when the data say little about each day. A higher `adapt_delta` handles what's left.
+
+**Proposed package changes**, separate from the trapezoid DO-model fix:
+
+1. Add an `adapt_delta` argument to `specs()` for Bayesian models, passed to `rstan::sampling(control = )` and to cmdstanr's `$sample(adapt_delta = )`.
+2. Have `mm_generate_mcmc_file()` write non-centered K600 pooling for `pool_K600 = "normal"` (and possibly the other pooling types), either as the default or behind an option.
 
 ## Data checks
 
-Confirm the data window and that Bob's `KO2` conversion matches
-streamMetabolizer's `convert_k600_to_kGAS()`.
+Confirm the data window and that Bob's `KO2` conversion matches streamMetabolizer's `convert_k600_to_kGAS()`.
 
 ```{r}
 #| label: data-checks
@@ -1396,97 +3547,232 @@ data_checks <- data.frame(
     na.rm = TRUE
   )
 )
-write_output_csv(data_checks, "data_checks.csv")
 knitr::kable(data_checks)
 ```
 
 ## Comparison notes
 
-Key details that matter when reading the comparison above.
+Key details that matter when reading the comparisons above.
 
 ```{r}
 #| label: notes
 #| echo: false
 #| output: asis
 notes <- c(
-  paste("- **Bob Stan file:**", normalizePath(bob_stan_file)),
-  paste("- **streamMetabolizer model:**", new_model_name),
-  paste("- **Bob IID process-error Stan file:**", normalizePath(bob_proc_stan_file)),
-  paste("- **streamMetabolizer IID process-error model:**", sm_proc_model_name),
-  paste0("- **Sampling:** chains = ", chains, ", iter = ", iter, ", warmup = ", warmup),
+  "**Models, in the order compared:**",
+  "",
+  paste(
+    "1. **State space:** streamMetabolizer",
+    sm_oipi_model_name,
+    "vs. Bob's",
+    attr(bob_oipi_stan_file, "source")
+  ),
+  paste(
+    "2. **IID process error:** streamMetabolizer",
+    sm_pi_model_name,
+    "vs. Bob's",
+    attr(bob_pi_stan_file, "source")
+  ),
+  paste(
+    "3. **AR(1) light-varying process error:** streamMetabolizer",
+    sm_ar_model_name,
+    "(Euler) and",
+    sm_trap_model_name,
+    "(trapezoid) vs. Bob's",
+    attr(bob_ar_stan_file, "source")
+  ),
+  "",
+  paste0(
+    "**Sampling:** chains = ",
+    chains,
+    ", iter = ",
+    iter,
+    ", warmup = ",
+    warmup
+  ),
   "",
   "**Important comparison details:**",
   "",
-  "1. Both models apply the AR likelihood across day boundaries, where the boundary residual is zero.",
-  "2. Bob uses half-normal(0, 1) for baseline process SD.",
-  "3. streamMetabolizer uses its existing half-Cauchy(0, 1) baseline process-SD prior.",
-  "4. Both use half-normal(0, 5) for the nonnegative light coefficient.",
-  "5. Bob indexes Euler process covariates at the incoming observation; streamMetabolizer indexes them at the start of each transition.",
-  "6. In the IID comparison, Bob's sigproc is a per-timestep DO residual SD, while streamMetabolizer's err_proc_iid_sigma is a process-rate SD. Compare their induced DO residuals rather than the raw sigma values."
+  "1. All streamMetabolizer models use Bob's GPP, ER, and K600 priors. The state-space and IID models otherwise use the specs from Bob's `compare_streamMetabolizer.R`: streamMetabolizer's default trapezoid ODE method, reaeration from modeled DO, and default error-SD priors.",
+  "2. Bob's process-error SD (`sigproc`) is a per-timestep DO SD, while streamMetabolizer's `err_proc_iid_sigma` is a process-rate SD, so the raw values aren't directly comparable.",
+  "3. The streamMetabolizer IID process-error model in Bob's script (trapezoid method, `deficit_src = \"DO_mod\"`) predicts each observation one trapezoid step from the previous one; Bob's `metab_pi_2.stan` takes an Euler step. The `deficit_src = \"DO_obs\"` variant is also fitted.",
+  "4. Bob's script compares his IID process-error estimates with the streamMetabolizer state-space estimates. This document shows that comparison and also compares the two IID process-error models.",
+  "5. Both AR(1) models apply the AR likelihood across day boundaries, where the boundary residual is zero.",
+  "6. Both AR(1) models use half-normal(0, 1) for the baseline process SD and half-normal(0, 5) for the nonnegative light coefficient.",
+  "7. Bob indexes Euler process covariates at the incoming observation; streamMetabolizer indexes them at the start of each transition, as forward Euler does. A copy of Bob's AR(1) light model with start-of-step inputs matches the Euler model's daily K600 spread, pooled K600 SD, and K600-versus-ER R², so this timing explains most of the difference between the two models.",
+  "8. The streamMetabolizer AR(1) model uses the Euler method to match Bob's model; the trapezoid fit uses streamMetabolizer's default method with otherwise identical specs, to show how much the ODE method alone changes the estimates.",
+  "9. The trapezoid models without observation error had two generator problems, now fixed in `mm_generate_mcmc_file()`. With `deficit_src = \"DO_obs\"`, the scored observation appeared in its own prediction, which biased K600 low. With `deficit_src = \"DO_mod\"`, the model ran free from each day's first observation. Every streamMetabolizer fit uses the fixed models; the Stan files in `original_models/` are the generated files from before the fix, fitted only for the original-vs-fixed comparison.",
+  "10. The fixed trapezoid AR(1) model still diverges because of the funnel in the centered K600 pooling, which Bob's models share. A non-centered version (`test_models/noncentered/`) fitted with `adapt_delta = 0.95` removes the divergences without changing the estimates. `metab_bayes()` can't set `adapt_delta`, so the funnel fits call `rstan::sampling()` directly.",
+  "11. The trapezoid models with observation error and `deficit_src = \"DO_obs\"` also put the scored observation in its own prediction. `mm_generate_mcmc_file()` now adds the missing Jacobian term to them. They are fitted to simulated data and to the Gallatin data."
 )
 cat(notes, sep = "\n")
 
-# Preserve the plain-text notes artifact from the original script.
+# Save the same notes as a Markdown document alongside the other artifacts.
 if (params$write_outputs) {
-  plain_notes <- c(
-    paste("Bob Stan file:", normalizePath(bob_stan_file)),
-    paste("streamMetabolizer model:", new_model_name),
-    paste("Bob IID process-error Stan file:", normalizePath(bob_proc_stan_file)),
-    paste("streamMetabolizer IID process-error model:", sm_proc_model_name),
-    paste("Sampling: chains =", chains, ", iter =", iter, ", warmup =", warmup),
-    "",
-    "Important comparison details:",
-    "1. Both models apply the AR likelihood across day boundaries, where the boundary residual is zero.",
-    "2. Bob uses half-normal(0, 1) for baseline process SD.",
-    "3. streamMetabolizer uses its existing half-Cauchy(0, 1) baseline process-SD prior.",
-    "4. Both use half-normal(0, 5) for the nonnegative light coefficient.",
-    "5. Bob indexes Euler process covariates at the incoming observation; streamMetabolizer indexes them at the start of each transition.",
-    "6. In the IID comparison, Bob's sigproc is a per-timestep DO residual SD, while streamMetabolizer's err_proc_iid_sigma is a process-rate SD. Compare their induced DO residuals rather than the raw sigma values."
+  writeLines(
+    c("# Comparison notes", "", notes),
+    file.path(output_dir, "comparison_notes.md")
   )
-  writeLines(plain_notes, file.path(output_dir, "comparison_notes.txt"))
 }
 ```
 
 ## Save artifacts
 
-When `write_outputs` is `TRUE`, also write the figures to PNG and a combined PDF
-into the output directory, reproducing the file layout of the original script.
-When `save_fits` is `TRUE`, the fitted objects are saved as `.rds`.
+When `write_outputs` is `TRUE`, write twelve CSV tables and a PDF of the figures, in the order they appear above, to the output directory:
+
+- `daily_parameters.csv`: daily GPP, ER, and K600 from Bob's and streamMetabolizer's models, for every comparison.
+- `overall_parameters.csv`: overall parameters for every comparison.
+- `sampler_diagnostics.csv`: divergences, maximum `Rhat`, and minimum effective sample size for every fit.
+- `trapezoid_fix_summary.csv`: the original and fixed trapezoid models against Bob's, with DO residual metrics for the IID fits.
+- `oi_ko_simulation_summary.csv`: the observation-error trapezoid models with and without the Jacobian term, fitted to simulated data.
+- `oi_ko_gallatin_summary.csv`: the same models fitted to the Gallatin data, with Bob's state-space model for reference.
+- `k600_funnel_summary.csv`: divergences and K600 pooling SD diagnostics for every fit.
+- `k600_funnel_fix_summary.csv`: the fixed trapezoid AR(1) model with centered and non-centered K600 pooling at two `adapt_delta` values.
+- `ar1_light_fit_metrics.csv`: one-step RMSE and residual metrics for Bob's AR(1) light model and the Euler and trapezoid streamMetabolizer models.
+- `ar1_light_input_timing.csv`: summaries of Bob's AR(1) light model with end-of-step and start-of-step inputs and the Euler and trapezoid streamMetabolizer models.
+- `ar1_light_input_timing_differences.csv`: differences between their daily medians.
+- `ar1_light_process_residuals.csv`: Bob's and streamMetabolizer's (Euler) within-day process residuals. When `save_fits` is `TRUE`, the fitted objects are saved as `.rds`.
 
 ```{r}
 #| label: save-artifacts
 #| echo: true
 comparison_plots <- list(
-  "01_do_predictions" = plot_do_predictions,
-  "02_metabolism_predictions" = plot_metabolism_predictions,
-  "03_stream_gpp_vs_er" = plot_stream_gpp_er,
-  "04_stream_k600_vs_er" = plot_stream_k_er,
-  "05_bob_k600_vs_er" = plot_bob_k_er,
-  "06_gpp_model_comparison" = plot_gpp_comparison,
-  "07_k600_model_comparison" = plot_k_comparison,
-  "08_er_model_comparison" = plot_er_comparison,
-  "09_residual_comparison" = plot_residual_comparison,
-  "10_first_three_days" = plot_first_three_days,
-  "11_residual_acf" = plot_residual_acf,
-  "12_proc_stream_gpp_vs_er" = plot_proc_stream_gpp_er,
-  "13_proc_stream_k600_vs_er" = plot_proc_stream_k_er,
-  "14_proc_bob_k600_vs_er" = plot_proc_bob_k_er,
-  "15_proc_gpp_model_comparison" = plot_proc_gpp_comparison,
-  "16_proc_k600_model_comparison" = plot_proc_k_comparison,
-  "17_proc_do_predictions" = plot_proc_do_predictions,
-  "18_proc_residual_comparison" = plot_proc_residual_comparison
+  "01_oipi_sm_do_predictions" = plot_oipi_do_preds,
+  "02_oipi_sm_metabolism_predictions" = plot_oipi_metab_preds,
+  "03_oipi_sm_gpp_vs_er" = plot_oipi_sm_gpp_er,
+  "04_oipi_sm_k600_vs_er" = plot_oipi_sm_k_er,
+  "05_oipi_bob_k600_vs_er" = plot_oipi_bob_k_er,
+  "06_oipi_gpp_model_comparison" = plot_oipi_gpp_comparison,
+  "07_oipi_k600_model_comparison" = plot_oipi_k_comparison,
+  "08_oipi_metabolism_timeseries" = plot_oipi_metabolism_timeseries,
+  "09_oipi_bob_trace" = plot_oipi_bob_trace,
+  "10_oipi_sm_trace" = plot_oipi_sm_trace,
+  "11_oipi_bob_error_sds" = plot_oipi_bob_error_sds,
+  "12_oipi_sm_error_sds" = plot_oipi_sm_error_sds,
+  "13_pi_sm_gpp_vs_er" = plot_pi_sm_gpp_er,
+  "14_pi_sm_k600_vs_er" = plot_pi_sm_k_er,
+  "15_pi_gpp_model_comparison" = plot_pi_gpp_comparison,
+  "16_pi_k600_model_comparison" = plot_pi_k_comparison,
+  "17_pi_metabolism_timeseries" = plot_pi_metabolism_timeseries,
+  "18_pi_vs_oipi_gpp_model_comparison" = plot_pi_vs_oipi_gpp_comparison,
+  "19_pi_vs_oipi_k600_model_comparison" = plot_pi_vs_oipi_k_comparison,
+  "20_pi_vs_oipi_metabolism_timeseries" = plot_pi_vs_oipi_metabolism_timeseries,
+  "21_pi_do_first_three_days" = plot_pi_do_first_three_days,
+  "22_pi_residual_acf" = plot_pi_residual_acf,
+  "23_pi_metabolism_three_fits" = plot_pi_metabolism_three_fits,
+  "24_ar_do_predictions" = plot_ar_do_predictions,
+  "25_ar_first_three_days" = plot_ar_first_three_days,
+  "26_ar_metabolism_predictions" = plot_ar_metabolism_predictions,
+  "27_ar_sm_gpp_vs_er" = plot_ar_sm_gpp_er,
+  "28_ar_sm_k600_vs_er" = plot_ar_sm_k_er,
+  "29_ar_bob_k600_vs_er" = plot_ar_bob_k_er,
+  "30_ar_gpp_model_comparison" = plot_ar_gpp_comparison,
+  "31_ar_k600_model_comparison" = plot_ar_k_comparison,
+  "32_ar_er_model_comparison" = plot_ar_er_comparison,
+  "33_ar_residual_comparison" = plot_ar_residual_comparison,
+  "34_ar_residual_acf" = plot_ar_residual_acf,
+  "35_ode_daily_parameters" = plot_ode_daily_parameters,
+  "36_ode_trapezoid_vs_euler" = plot_ode_trapezoid_vs_euler,
+  "37_ar_trap_gpp_vs_er" = plot_ar_trap_gpp_er,
+  "38_ar_trap_k600_vs_er" = plot_ar_trap_k_er,
+  "39_ar_bob_indexing_vs_euler" = plot_bob_indexing_vs_euler,
+  "40_ar_bob_start_k600_vs_er" = plot_bob_start_k_er,
+  "41_trap_fix_km_do" = plot_trap_fix_km_do,
+  "42_trap_fix_pi_timeseries" = plot_trap_fix_pi_timeseries,
+  "43_trap_fix_pi_vs_bob" = plot_trap_fix_pi_vs_bob,
+  "44_trap_fix_ar_timeseries" = plot_trap_fix_ar_timeseries,
+  "45_trap_fix_ar_vs_bob" = plot_trap_fix_ar_vs_bob,
+  "46_k600_funnel" = plot_k600_funnel,
+  "47_k600_funnel_fix" = plot_k600_funnel_fix,
+  "48_oi_ko_sim_oi" = plot_oi_ko_sim_oi,
+  "49_oi_ko_sim_oipi" = plot_oi_ko_sim_oipi,
+  "50_oi_ko_sim_ratio" = plot_oi_ko_sim_ratio,
+  "51_oi_ko_gallatin" = plot_oi_ko_gallatin
 )
 
-if (params$write_outputs) {
-  for (plot_name in names(comparison_plots)) {
-    ggplot2::ggsave(
-      filename = file.path(output_dir, paste0(plot_name, ".png")),
-      plot = comparison_plots[[plot_name]],
-      width = 10,
-      height = 6,
-      dpi = 300
+# Combined tables. `comparison` says which pair of models each row belongs to,
+# and `sm_model` names the streamMetabolizer model.
+label_rows <- function(x, comparison, sm_model) {
+  cbind(comparison = comparison, sm_model = sm_model, x)
+}
+ar_sm_models <- paste(sm_ar_model_name, "and", sm_trap_model_name)
+output_tables <- list(
+  "daily_parameters.csv" = rbind(
+    label_rows(oipi_daily_comparison, "state_space", sm_oipi_model_name),
+    label_rows(pi_daily_comparison, "iid_process_error", sm_pi_model_name),
+    label_rows(
+      pi_ko_daily_comparison,
+      "iid_process_error_deficit_DO_obs",
+      sm_pi_ko_model_name
+    ),
+    label_rows(
+      pi_vs_oipi_daily_comparison,
+      "bob_iid_vs_sm_state_space",
+      sm_oipi_model_name
+    ),
+    label_rows(ar_daily_comparison, "ar1_light_euler", sm_ar_model_name),
+    label_rows(trap_daily, "ar1_light_trapezoid", sm_trap_model_name),
+    label_rows(
+      bob_start_daily,
+      "ar1_light_bob_start_of_step_vs_euler",
+      sm_ar_model_name
+    ),
+    label_rows(
+      original_pi_km_daily,
+      "iid_process_error_original",
+      file.path("original_models", sm_pi_model_name)
+    ),
+    label_rows(
+      original_pi_ko_daily,
+      "iid_process_error_deficit_DO_obs_original",
+      file.path("original_models", sm_pi_ko_model_name)
+    ),
+    label_rows(
+      original_trap_daily,
+      "ar1_light_trapezoid_original",
+      file.path("original_models", sm_trap_model_name)
     )
-  }
+  ),
+  "overall_parameters.csv" = rbind(
+    label_rows(oipi_overall_comparison, "state_space", sm_oipi_model_name),
+    label_rows(pi_overall_comparison, "iid_process_error", sm_pi_model_name),
+    label_rows(ode_overall_comparison, "ar1_light", ar_sm_models)
+  ),
+  "sampler_diagnostics.csv" = rbind(
+    label_rows(oipi_diagnostics, "state_space", sm_oipi_model_name),
+    label_rows(pi_diagnostics, "iid_process_error", sm_pi_model_name),
+    label_rows(
+      sampler_diagnostics(
+        sm_pi_ko_stan_fit,
+        "streamMetabolizer",
+        c(
+          "GPP_daily",
+          "ER_daily",
+          "K600_daily",
+          "K600_daily_sdlog",
+          "err_proc_iid_sigma"
+        )
+      ),
+      "iid_process_error_deficit_DO_obs",
+      sm_pi_ko_model_name
+    ),
+    label_rows(ode_diagnostics, "ar1_light", ar_sm_models)
+  ),
+  "trapezoid_fix_summary.csv" = trap_fix_summary,
+  "oi_ko_simulation_summary.csv" = oi_ko_sim_summary,
+  "oi_ko_gallatin_summary.csv" = gallatin_oi_ko_summary,
+  "k600_funnel_summary.csv" = k600_funnel_summary,
+  "k600_funnel_fix_summary.csv" = funnel_fix_summary,
+  "ar1_light_fit_metrics.csv" = ode_fit_metrics,
+  "ar1_light_input_timing.csv" = ar_indexing_summary,
+  "ar1_light_input_timing_differences.csv" = bob_start_differences,
+  "ar1_light_process_residuals.csv" = ar_residual_comparison
+)
+for (name in names(output_tables)) {
+  write_output_csv(output_tables[[name]], name)
+}
+
+if (params$write_outputs) {
   grDevices::pdf(
     file.path(output_dir, "comparison_plots.pdf"),
     width = 10,
@@ -1498,22 +3784,35 @@ if (params$write_outputs) {
 }
 
 if (save_fits) {
-  saveRDS(bob_fit, file.path(output_dir, "bob_fit.rds"), compress = FALSE)
-  saveRDS(
-    sm_fit,
-    file.path(output_dir, "streamMetabolizer_fit.rds"),
-    compress = FALSE
+  fits <- list(
+    bob_oipi_fit = bob_oipi_fit,
+    streamMetabolizer_oipi_fit = sm_oipi_fit,
+    bob_pi_fit = bob_pi_fit,
+    streamMetabolizer_pi_fit = sm_pi_fit,
+    streamMetabolizer_pi_DO_obs_fit = sm_pi_ko_fit,
+    bob_ar_fit = bob_ar_fit,
+    bob_ar_start_of_step_fit = bob_ar_start_fit,
+    streamMetabolizer_ar_fit = sm_ar_fit,
+    streamMetabolizer_ar_trapezoid_fit = sm_trap_fit,
+    original_pi_fit = original_pi_km_fit,
+    original_pi_DO_obs_fit = original_pi_ko_fit,
+    original_ar_trapezoid_fit = original_trap_fit,
+    streamMetabolizer_oi_km_fit = gallatin_oi_km$fit,
+    original_oi_DO_obs_fit = gallatin_oi_ko_original$fit,
+    streamMetabolizer_oi_DO_obs_fit = gallatin_oi_ko_fixed$fit,
+    original_oipi_DO_obs_fit = gallatin_oipi_ko_original$fit,
+    streamMetabolizer_oipi_DO_obs_fit = gallatin_oipi_ko_fixed$fit,
+    ar_trapezoid_centered_ad95_stanfit = funnel_centered_ad95_fit,
+    ar_trapezoid_noncentered_stanfit = funnel_noncentered_fit,
+    ar_trapezoid_noncentered_ad95_stanfit = funnel_noncentered_ad95_fit
   )
-  saveRDS(
-    bob_proc_fit,
-    file.path(output_dir, "bob_proc_fit.rds"),
-    compress = FALSE
-  )
-  saveRDS(
-    sm_proc_fit,
-    file.path(output_dir, "streamMetabolizer_proc_fit.rds"),
-    compress = FALSE
-  )
+  for (name in names(fits)) {
+    saveRDS(
+      fits[[name]],
+      file.path(output_dir, paste0(name, ".rds")),
+      compress = FALSE
+    )
+  }
 }
 
 if (params$write_outputs) {
