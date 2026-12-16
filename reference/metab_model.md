@@ -80,7 +80,7 @@ metab_model()
 #> streamMetabolizer version 0.12.1.9000 
 #> Specifications:
 #>   
-#> Fitting time: 0.001 secs elapsed
+#> Fitting time: 0 secs elapsed
 metab_model("metab_mle", fit=1:5, specs=list(length=5))
 #> metab_model of type metab_mle 
 #>   User-supplied metadata:

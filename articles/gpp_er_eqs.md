@@ -49,7 +49,7 @@ mm_classic
       init.GPP.daily    8
       init.ER.daily     -10
       init.K600.daily   10
-    Fitting time: 0.247 secs elapsed
+    Fitting time: 0.413 secs elapsed
     Parameters (3 dates):
             date GPP.daily GPP.daily.lower GPP.daily.upper   ER.daily ER.daily.lower ER.daily.upper
     1 2012-09-18 2.814873         2.158411        3.471335 -2.113937       -2.647969      -1.579906
@@ -92,14 +92,14 @@ mm_saturator
       init.alpha        1e-04
       init.ER.daily     -10
       init.K600.daily   10
-    Fitting time: 0.837 secs elapsed
+    Fitting time: 1.305 secs elapsed
     Parameters (3 dates):
             date       Pmax Pmax.lower Pmax.upper         alpha   alpha.lower alpha.upper    ER.daily
-    1 2012-09-18  6.033049    5.715948   6.350149 0.0083268782   7.885478e-03 0.008768279 -1.9344527
+    1 2012-09-18  6.033017    5.715922   6.350112 0.0083269284   7.885525e-03 0.008768332 -1.9344544
     2 2012-09-19 10.623204  -22.667360  43.913767 0.0006881927  -3.053962e-05 0.001406925 -0.2304272
-    3 2012-09-20  6.226650    5.745394   6.707906 0.0073753328   6.823563e-03 0.007927102 -1.6730486
+    3 2012-09-20  6.226650    5.745394   6.707906 0.0073753329   6.823563e-03 0.007927102 -1.6730486
       ER.daily.lower ER.daily.upper K600.daily K600.daily.lower K600.daily.upper msgs.fit
-    1     -2.0254535      -1.843452 24.570655          23.55608         25.58523
+    1     -2.0254547      -1.843454 24.570559          23.55600         25.58512
     2     -0.5745835       0.113729  7.695015           4.21374         11.17629      W
     3     -1.7898948      -1.556202 24.400576          23.00298         25.79817
     Fitting warnings:
@@ -186,11 +186,11 @@ get_params(mm_saturator2)
             date     Pmax   Pmax.sd       alpha     alpha.sd  ER.daily ER.daily.sd K600.daily
     1 2012-09-18 6.033048 0.1614450 0.008326878 0.0002252292 -1.934453  0.04636854   24.57065
     2 2012-09-19 7.269962 0.2810121 0.009041367 0.0003329973 -2.239060  0.07722022   26.60996
-    3 2012-09-20 6.226682 0.2451117 0.007375290 0.0002815439 -1.673045  0.05956599   24.40066
+    3 2012-09-20 6.226682 0.2451117 0.007375290 0.0002815440 -1.673045  0.05956600   24.40066
       K600.daily.sd
     1     0.5166937
     2     0.7961654
-    3     0.7120839
+    3     0.7120840
                                                                                                                                                     warnings
     1
     2
@@ -211,12 +211,12 @@ get_params(mm_saturator3)
 
             date     Pmax   Pmax.sd       alpha     alpha.sd  ER.daily ER.daily.sd K600.daily
     1 2012-09-18 6.033048 0.1614592 0.008326878 0.0002252283 -1.934452  0.04637106   24.57065
-    2 2012-09-19 7.270001 0.2806163 0.009041332 0.0003330178 -2.239060  0.07715527   26.61006
-    3 2012-09-20 6.226684 0.2451105 0.007375292 0.0002815623 -1.673045  0.05956607   24.40066
+    2 2012-09-19 7.270001 0.2806162 0.009041332 0.0003330177 -2.239060  0.07715526   26.61006
+    3 2012-09-20 6.226684 0.2451106 0.007375292 0.0002815623 -1.673045  0.05956608   24.40066
       K600.daily.sd
     1     0.5167332
-    2     0.7952317
-    3     0.7120805
+    2     0.7952316
+    3     0.7120806
                                                                                                                                                     warnings
     1 last global step failed to locate a point lower than estimate. Either estimate is an approximate local minimum of the function or steptol is too small
     2
@@ -238,11 +238,11 @@ get_params(mm_saturator4)
             date     Pmax   Pmax.sd       alpha     alpha.sd  ER.daily ER.daily.sd K600.daily
     1 2012-09-18 6.033048 0.1614592 0.008326878 0.0002252283 -1.934452  0.04637106   24.57065
     2 2012-09-19 7.270001 0.2806151 0.009041378 0.0003330192 -2.239069  0.07715563   26.61007
-    3 2012-09-20 6.226684 0.2451105 0.007375292 0.0002815623 -1.673045  0.05956607   24.40066
+    3 2012-09-20 6.226684 0.2451106 0.007375292 0.0002815623 -1.673045  0.05956608   24.40066
       K600.daily.sd
     1     0.5167332
     2     0.7952308
-    3     0.7120805
+    3     0.7120806
                                                                                                                                                                                                                                        warnings
     1 data_daily$init.Pmax==NA so using specs; data_daily$init.alpha==NA so using specs; last global step failed to locate a point lower than estimate. Either estimate is an approximate local minimum of the function or steptol is too small
     2
