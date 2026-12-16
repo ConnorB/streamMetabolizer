@@ -112,6 +112,13 @@
   including dissolved oxygen percent saturation when both dissolved
   oxygen columns are selected.
 
+- [`specs()`](https://connorb.github.io/streamMetabolizer/reference/specs.md)
+  gains `adapt_delta` and `max_treedepth` arguments for tuning Stan’s
+  NUTS sampler in Bayesian models, with either `stan_engine`. Raise
+  `adapt_delta` toward 1 to remove divergent transitions, or
+  `max_treedepth` when transitions hit the maximum tree depth. The
+  defaults (0.8 and 10) are Stan’s own, so existing fits are unchanged.
+
 - `specs(split_dates)` is deprecated. Bayesian models now always fit all
   valid days in one model; `split_dates = TRUE` is an error.
 

@@ -83,6 +83,8 @@ specs('b_Kb_oipi_tr_plrckm.stan', K600_lnQ_nodes_centers=brks)
 #>   burnin_steps             500                                                  
 #>   saved_steps              500                                                  
 #>   thin_steps               1                                                    
+#>   adapt_delta              0.8                                                  
+#>   max_treedepth            10                                                   
 #>   stan_engine              rstan                                                
 #>   verbose                  FALSE                                                
 

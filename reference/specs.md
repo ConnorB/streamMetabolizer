@@ -77,6 +77,8 @@ specs(
   burnin_steps = 500,
   saved_steps = 500,
   thin_steps = 1,
+  adapt_delta = 0.8,
+  max_treedepth = 10,
   stan_engine = "rstan",
   verbose = FALSE,
   weights = c("K600/CI"),
@@ -488,6 +490,19 @@ specs(
   The number of steps to move before saving another step. 1 means save
   all steps.
 
+- adapt_delta:
+
+  Target acceptance rate for Stan's step-size adaptation, between 0
+  and 1. Values closer to 1 take smaller steps, which can remove
+  divergent transitions at the cost of slower sampling. Stan's default
+  is 0.8.
+
+- max_treedepth:
+
+  Maximum tree depth for Stan's NUTS sampler. Raise it when transitions
+  hit the maximum tree depth; each extra level can double the work per
+  step. Stan's default is 10.
+
 - stan_engine:
 
   Character string specifying which Stan R interface to use. Either
@@ -671,8 +686,9 @@ as the `specs` argument.
 - `metab_bayes`: Always relevant: `model_name`, `engine`, `keep_mcmcs`,
   `keep_mcmc_data`, `day_start`, `day_end`, `day_tests`, `ER_daily_mu`,
   `ER_daily_sigma`, `params_in`, `params_out`, `n_chains`, `n_cores`,
-  `burnin_steps`, `saved_steps`, `thin_steps`, and `verbose`. The need
-  for other arguments depends on `mm_parse_name(model_name)`:
+  `burnin_steps`, `saved_steps`, `thin_steps`, `adapt_delta`,
+  `max_treedepth`, and `verbose`. The need for other arguments depends
+  on `mm_parse_name(model_name)`:
 
   - If `GPP_fun == "linlight"`, use `GPP_daily_mu` and
     `GPP_daily_sigma`; if `GPP_fun == "satlight"`, use `alpha_meanlog`,
@@ -773,6 +789,8 @@ specs(mm_name(type='bayes', pool_K600='normal'))
 #>   burnin_steps               500                                                
 #>   saved_steps                500                                                
 #>   thin_steps                 1                                                  
+#>   adapt_delta                0.8                                                
+#>   max_treedepth              10                                                 
 #>   stan_engine                rstan                                              
 #>   verbose                    FALSE                                              
 ```

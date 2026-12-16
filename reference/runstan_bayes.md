@@ -16,6 +16,8 @@ runstan_bayes(
   burnin_steps = 1000,
   saved_steps = 1000,
   thin_steps = 1,
+  adapt_delta = 0.8,
+  max_treedepth = 10,
   stan_engine = c("rstan", "cmdstanr"),
   verbose = FALSE,
   ...
@@ -68,6 +70,19 @@ runstan_bayes(
 
   The number of steps to move before saving another step. 1 means save
   all steps.
+
+- adapt_delta:
+
+  Target acceptance rate for Stan's step-size adaptation, between 0
+  and 1. Values closer to 1 take smaller steps, which can remove
+  divergent transitions at the cost of slower sampling. Stan's default
+  is 0.8.
+
+- max_treedepth:
+
+  Maximum tree depth for Stan's NUTS sampler. Raise it when transitions
+  hit the maximum tree depth; each extra level can double the work per
+  step. Stan's default is 10.
 
 - stan_engine:
 

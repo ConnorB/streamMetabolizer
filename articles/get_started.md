@@ -125,6 +125,8 @@ bayes_specs
       burnin_steps             500
       saved_steps              500
       thin_steps               1
+      adapt_delta              0.8
+      max_treedepth            10
       stan_engine              rstan
       verbose                  FALSE                                                
 
