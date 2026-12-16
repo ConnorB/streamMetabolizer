@@ -725,6 +725,13 @@ prepdata_bayes <- function(
 #' @param saved_steps The number of MCMC steps per chain to save.
 #' @param thin_steps The number of steps to move before saving another step. 1
 #'   means save all steps.
+#' @param adapt_delta Target acceptance rate for Stan's step-size adaptation,
+#'   between 0 and 1. Values closer to 1 take smaller steps, which can remove
+#'   divergent transitions at the cost of slower sampling. Stan's default is
+#'   0.8.
+#' @param max_treedepth Maximum tree depth for Stan's NUTS sampler. Raise it
+#'   when transitions hit the maximum tree depth; each extra level can double
+#'   the work per step. Stan's default is 10.
 #' @param stan_engine Character string specifying which Stan R interface to use.
 #'   Either "rstan" or "cmdstanr". Defaults to "rstan" to preserve the original
 #'   behavior of the streamMetabolizer package. CmdStanR requires both the R
@@ -753,6 +760,8 @@ runstan_bayes <- function(
   burnin_steps = 1000,
   saved_steps = 1000,
   thin_steps = 1,
+  adapt_delta = 0.8,
+  max_treedepth = 10,
   stan_engine = c('rstan', 'cmdstanr'),
   verbose = FALSE,
   ...
@@ -808,6 +817,10 @@ runstan_bayes <- function(
           warmup = burnin_steps,
           iter = stan_iter,
           thin = thin_steps,
+          control = list(
+            adapt_delta = adapt_delta,
+            max_treedepth = max_treedepth
+          ),
           init = "random",
           verbose = verbose,
           open_progress = FALSE,
@@ -858,6 +871,8 @@ runstan_bayes <- function(
           iter_warmup = burnin_steps,
           iter_sampling = saved_steps,
           thin = thin_steps,
+          adapt_delta = adapt_delta,
+          max_treedepth = max_treedepth,
           refresh = if (verbose) 100 else 0,
           show_messages = verbose,
           show_exceptions = verbose

@@ -17,7 +17,8 @@
 #' * `metab_bayes`: Always relevant: `model_name`, `engine`, `keep_mcmcs`,
 #'   `keep_mcmc_data`, `day_start`, `day_end`, `day_tests`,
 #'   `ER_daily_mu`, `ER_daily_sigma`, `params_in`, `params_out`, `n_chains`,
-#'   `n_cores`, `burnin_steps`, `saved_steps`, `thin_steps`, and `verbose`. The
+#'   `n_cores`, `burnin_steps`, `saved_steps`, `thin_steps`, `adapt_delta`,
+#'   `max_treedepth`, and `verbose`. The
 #'   need for other arguments depends on `mm_parse_name(model_name)`:
 #'
 #'   * If `GPP_fun == "linlight"`, use `GPP_daily_mu` and `GPP_daily_sigma`; if
@@ -459,6 +460,8 @@ specs <- function(
   burnin_steps = 500,
   saved_steps = 500,
   thin_steps = 1,
+  adapt_delta = 0.8,
+  max_treedepth = 10,
   stan_engine = "rstan",
   verbose = FALSE,
 
@@ -667,6 +670,8 @@ specs <- function(
         'burnin_steps',
         'saved_steps',
         'thin_steps',
+        'adapt_delta',
+        'max_treedepth',
         'stan_engine',
         'verbose'
       )

@@ -68,3 +68,41 @@ stan_engine_for_tests <- function() {
     )
   )
 }
+
+local_tiny_stan_model <- function(env = parent.frame()) {
+  withr::local_options(
+    streamMetabolizer.cmdstan_cache_dir = withr::local_tempdir(
+      .local_envir = env
+    ),
+    streamMetabolizer.rstan_cache_dir = withr::local_tempdir(
+      .local_envir = env
+    ),
+    .local_envir = env
+  )
+  stan_file <- withr::local_tempfile(fileext = '.stan', .local_envir = env)
+  writeLines(
+    c(
+      'data { int<lower=1> d; int<lower=1> n; }',
+      'parameters { real<lower=0> err_obs_iid_sigma; }',
+      'model { err_obs_iid_sigma ~ normal(1, 0.1); }'
+    ),
+    stan_file
+  )
+  stan_file
+}
+
+runstan_tiny_model <- function(stan_file, stan_engine, ...) {
+  suppressWarnings(runstan_bayes(
+    data_list = list(d = 1L, n = 1L),
+    model_path = stan_file,
+    model_name = 'b_np_oi_tr_plrckm.stan',
+    params_out = 'err_obs_iid_sigma',
+    keep_mcmc = TRUE,
+    n_chains = 1,
+    n_cores = 1,
+    burnin_steps = 20,
+    saved_steps = 20,
+    stan_engine = stan_engine,
+    ...
+  ))
+}

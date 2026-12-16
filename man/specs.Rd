@@ -63,6 +63,8 @@ specs(
   burnin_steps = 500,
   saved_steps = 500,
   thin_steps = 1,
+  adapt_delta = 0.8,
+  max_treedepth = 10,
   stan_engine = "rstan",
   verbose = FALSE,
   weights = c("K600/CI"),
@@ -359,6 +361,15 @@ starting to collect MCMC 'data'.}
 \item{thin_steps}{The number of steps to move before saving another step. 1
 means save all steps.}
 
+\item{adapt_delta}{Target acceptance rate for Stan's step-size adaptation,
+between 0 and 1. Values closer to 1 take smaller steps, which can remove
+divergent transitions at the cost of slower sampling. Stan's default is
+0.8.}
+
+\item{max_treedepth}{Maximum tree depth for Stan's NUTS sampler. Raise it
+when transitions hit the maximum tree depth; each extra level can double
+the work per step. Stan's default is 10.}
+
 \item{stan_engine}{Character string specifying which Stan R interface to use.
 Either "rstan" or "cmdstanr". Defaults to "rstan" to preserve the original
 behavior of the streamMetabolizer package. CmdStanR requires both the R
@@ -499,7 +510,8 @@ often should, be overridden to tailor the model to your needs.
 \item \code{metab_bayes}: Always relevant: \code{model_name}, \code{engine}, \code{keep_mcmcs},
 \code{keep_mcmc_data}, \code{day_start}, \code{day_end}, \code{day_tests},
 \code{ER_daily_mu}, \code{ER_daily_sigma}, \code{params_in}, \code{params_out}, \code{n_chains},
-\code{n_cores}, \code{burnin_steps}, \code{saved_steps}, \code{thin_steps}, and \code{verbose}. The
+\code{n_cores}, \code{burnin_steps}, \code{saved_steps}, \code{thin_steps}, \code{adapt_delta},
+\code{max_treedepth}, and \code{verbose}. The
 need for other arguments depends on \code{mm_parse_name(model_name)}:
 \itemize{
 \item If \code{GPP_fun == "linlight"}, use \code{GPP_daily_mu} and \code{GPP_daily_sigma}; if

@@ -36,6 +36,36 @@ test_that("CmdStan sampler diagnostics become warnings", {
   )))
 })
 
+test_that("runstan_bayes() passes adapt_delta and max_treedepth to RStan", {
+  skip_if_no_rstan_compilation()
+  stan_file <- local_tiny_stan_model()
+  result <- runstan_tiny_model(
+    stan_file,
+    'rstan',
+    adapt_delta = 0.95,
+    max_treedepth = 12
+  )
+  expect_equal(
+    result$mcmcfit@stan_args[[1]]$control[c('adapt_delta', 'max_treedepth')],
+    list(adapt_delta = 0.95, max_treedepth = 12)
+  )
+})
+
+test_that("runstan_bayes() passes adapt_delta and max_treedepth to CmdStan", {
+  skip_if_no_cmdstan()
+  stan_file <- local_tiny_stan_model()
+  result <- runstan_tiny_model(
+    stan_file,
+    'cmdstanr',
+    adapt_delta = 0.95,
+    max_treedepth = 12
+  )
+  expect_equal(
+    result$mcmcfit$metadata()[c('adapt_delta', 'max_treedepth')],
+    list(adapt_delta = 0.95, max_treedepth = 12)
+  )
+})
+
 test_that("generated AR process-error Stan models use one-step residuals", {
   constant_model <- readLines(mm_locate_filename(
     'b_np_pc_tr_plrcko.stan'
